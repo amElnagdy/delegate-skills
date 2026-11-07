@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-export const SKILLS = ["claude", "cline", "codex", "opencode", "agy", "grok", "kimi", "muse", "qoder", "vibe", "cursor", "pi", "omp", "aider", "copilot", "warp", "zcode", "commandcode", "mcode", "devin"];
+export const SKILLS = ["claude", "cline", "codex", "opencode", "agy", "grok", "kimi", "muse", "qoder", "vibe", "cursor", "pi", "omp", "aider", "copilot", "warp", "zcode", "commandcode", "mcode", "devin", "trae"];
 
 export const EXTRA_ARGS = {
   claude: [],
@@ -23,6 +23,7 @@ export const EXTRA_ARGS = {
   commandcode: [],
   mcode: [],
   devin: [],
+  trae: [],
 };
 
 export const WIN = process.platform === "win32";
@@ -32,7 +33,8 @@ export const binaryName = (skill) =>
     : skill === "cursor" ? "cursor-agent"
       : skill === "warp" ? "oz"
         : skill === "commandcode" ? (WIN ? "cmdc" : "cmd")
-          : skill;
+          : skill === "trae" ? "traecli"
+            : skill;
 
 export const relayPath = (testDir, skill) =>
   join(testDir, "..", "skills", `${skill}-delegate`, "scripts", "relay.mjs");
