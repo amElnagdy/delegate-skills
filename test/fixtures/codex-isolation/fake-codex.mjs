@@ -40,7 +40,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const VERSION_MARKER = "codex-cli 0.0.0-fake-relay-test";
+const VERSION_MARKER = "codex-cli 0.124.0-fake-relay-test";
 const args = process.argv.slice(2);
 const scenario = JSON.parse(readFileSync(join(here, "scenario.json"), "utf8"));
 

@@ -88,8 +88,10 @@ launches, and Oh My Pi's and Muse's flag-injection defense even without a shell)
 ### `isolated` (Codex only)
 
 `isolated` (boolean) makes the Codex relay ignore the user's Codex config and disable account
-connectors (`--ignore-user-config`, `--disable apps`; on Windows it also passes the configured
-`windows.sandbox` backend). It is never written for you: the relay decides at dispatch.
+connectors and installed plugins (`--ignore-user-config`, `--disable apps`, `--disable plugins`,
+`--disable remote_plugin`; on Windows it also passes the configured `windows.sandbox` backend), so an
+isolated lane has no plugin tools. It needs codex-cli 0.124.0 or later; the relay refuses an older
+one before dispatch. It is never written for you: the relay decides at dispatch.
 
 - **Default:** when the dial is absent, a Codex lane whose resolved sandbox is `read-only`
   (`sandbox: "read-only"` or `readOnly: true`) runs isolated; any other Codex lane does not.

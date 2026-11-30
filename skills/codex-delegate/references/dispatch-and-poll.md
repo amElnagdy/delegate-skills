@@ -45,10 +45,10 @@ Options:
 | `--read-only` | Shortcut for `--sandbox read-only` — review/diagnosis with no edits. |
 | `--resume-last` | Continue the most recent Codex session; send only the delta brief (see review-and-land). "Most recent" is global, so an unrelated Codex run can steal it — prefer `--session`. The relay warns on every use. |
 | `--session <id>` | Continue one specific thread by id (the `threadId` from a prior `result.json`); send only the delta brief. Mutually exclusive with `--resume-last`; an empty id is rejected. |
-| `--isolated` | Isolate Codex from ambient user config: `--ignore-user-config` plus `--disable apps`, and on Windows the configured sandbox backend (see [Isolation](#isolation)). Default on for a lane whose resolved sandbox is `read-only`; off otherwise. |
+| `--isolated` | Isolate Codex from ambient user config: `--ignore-user-config` plus `--disable apps`, `--disable plugins` and `--disable remote_plugin`, and on Windows the configured sandbox backend (see [Isolation](#isolation)). Needs codex-cli 0.124.0 or later. Default on for a lane whose resolved sandbox is `read-only`; off otherwise. |
 | `--no-isolated` | Opt out of that default. The last of `--isolated` / `--no-isolated` wins. |
 | `--ignore-user-config` | Enables the same isolation bundle, even together with `--no-isolated`. Authentication still uses `CODEX_HOME`. |
-| `--disable <feature>` | Disable a Codex feature (repeatable; letters, digits, `. _ : / -`, starting with a letter or digit; anything else is rejected before launch). Isolation always disables `apps` too; duplicates are dropped. |
+| `--disable <feature>` | Disable a Codex feature (repeatable; letters, digits, `. _ : / -`, starting with a letter or digit; anything else is rejected before launch). Isolation always disables `apps`, `plugins` and `remote_plugin` too; duplicates are dropped. |
 | `--clean-env` | Pass only runtime basics (`PATH`, home, locale, temp, `CODEX_HOME`, and Windows equivalents) to Codex and its version preflight. This changes inherited variables only; it does not protect files or other same-user secrets. |
 | `--keep-env <name>` | Keep one additional variable under `--clean-env`; repeat for each required environment-backed auth, custom-provider credential, proxy, certificate, or MCP variable. The name must be set and use portable environment-variable syntax. |
 | `--skip-git-repo-check` | Allow running outside a git repo. |
@@ -67,6 +67,11 @@ Why it exists, as observed on Windows:
   configured, Codex uses its built-in default; if that fails on this machine, the run shows up as
   `sandbox_failed`.
 - Ignoring the config does not remove account connectors (`codex_apps`); they load until `--disable apps`.
+- Ignoring the config does not stop installed plugins either: a plugin's MCP server (an account-synced
+  remote plugin included) can still start. Isolation therefore also passes `--disable plugins` and
+  `--disable remote_plugin`, so an isolated run, including every read-only lane by default, has no
+  plugin tools. A task that needs them opts out with `--no-isolated` or the lane dial
+  `"isolated": false`.
 - On a CLI without the Windows Desktop ACL fix (`openai/codex#51822`),
   a running `node_repl.exe` (Codex Desktop, or any Codex run that loads the user config) made the
   elevated sandbox's setup refresh fail with `os error 32` / `setup refresh had errors`. Codex can
@@ -83,7 +88,8 @@ What an isolated run changes:
 
 | Aspect | Behavior |
 | --- | --- |
-| Flags | `--ignore-user-config`, `--disable apps` (plus any `--disable`), and on Windows `-c windows.sandbox=<elevated\|unelevated>`. macOS/Linux get the first two only, with no config read and no process check. |
+| Flags | `--ignore-user-config`, `--disable apps`, `--disable plugins`, `--disable remote_plugin` (plus any `--disable`), and on Windows `-c windows.sandbox=<elevated\|unelevated>`. macOS/Linux get all but the last, with no config read and no process check. |
+| Minimum Codex | codex-cli 0.124.0: `--ignore-user-config` arrived in 0.122.0 and `remote_plugin` in 0.124.0, and Codex rejects an unknown `--disable` name ("Unknown feature flag"). The relay compares `codex --version` with that floor (a prerelease counts as its x.y.z): below it, Codex is not dispatched (`status: "failed"`, exit `2`, with a `result.json` whose `error` says so); output it cannot read as a codex-cli version is a warning and the run continues. Non-isolated runs are not checked. |
 | Dropped config | The user config's default model, custom providers, profiles and approval settings. The relay warns when no model is set (`--model` or a lane model); an explicit `--model` does not restore a custom provider. |
 | Windows setting | Only `[windows] sandbox` (or top-level `windows.sandbox`) is read, from `$CODEX_HOME/config.toml`, else `~/.codex/config.toml`. Nothing else is read, logged or followed. |
 | Missing file or key | A warning; the run continues with no backend override. |
@@ -216,7 +222,7 @@ sandbox's write limits, so reach for it before `--sandbox danger-full-access`, w
 
 - `schema` — the result-format version (currently `delegate-relay.result.v1`)
 - `status` — `completed` | `failed` | `timeout` | `aborted` | `codex_unavailable` | `sandbox_failed`. Precedence: `sandbox_failed` outranks `aborted`, which outranks `timeout`, which outranks `failed`.
-- `exitCode` — mirrors Codex's exit code; `128` plus the signal number if the child was killed; `127` if `codex` isn't on PATH; `1` for `sandbox_failed` even when Codex exited `0`; `2` for an invalid Windows isolation setting; on a `timeout` the relay forces a non-zero code even when the child exited `0` after the watchdog's SIGTERM
+- `exitCode` — mirrors Codex's exit code; `128` plus the signal number if the child was killed; `127` if `codex` isn't on PATH; `1` for `sandbox_failed` even when Codex exited `0`; `2` for an invalid Windows isolation setting or an isolated run below the minimum Codex version; on a `timeout` the relay forces a non-zero code even when the child exited `0` after the watchdog's SIGTERM
 - `signal` — the signal that killed the child, otherwise `null`
 - `codexVersion` — the binary that actually ran
 - `threadId` — feed this to a later `--session <id>` (exact thread; preferred) or `--resume-last` (global "most recent", which another Codex run can steal)
@@ -225,10 +231,10 @@ sandbox's write limits, so reach for it before `--sandbox danger-full-access`, w
 - `briefPath` / `eventsPath` / `finalPath` — the exact brief relay sent, the raw JSONL event stream, and the final-message file
 - `stderrPath` — the complete stderr stream in `stderr.txt`, including diagnostics omitted from the summary
 - `workdir`, `sandbox`, `model`, `effort`, `webSearch`, `networkAccess`, `resumeLast`, `session`, `cleanEnv`, `keepEnv`, `startedAt`, `finishedAt` — `sandbox` is the applied mode, or a note that Codex used its active config on an unqualified resume; `session` is the explicit session id, or `null` for fresh and `--resume-last` runs; `keepEnv` records names only, never values; `webSearch` is the mode the relay passed, or `null` when Codex used its configured mode (which may still search); `subagentModel` and `subagentEffort` are the values the relay passed, or `null` when subagents used Codex's own defaults
-- `stderrTail` — up to 20 nonblank lines from the final 64 KiB of stderr; a partial first line is marked as truncated. Present on every run that did not complete (`failed`, `timeout`, `aborted`, `sandbox_failed`), absent on `completed`, `codex_unavailable`, and the invalid-isolation-setting `failed` (Codex never ran). Read `stderrPath` for the complete diagnostics.
-- `error` — present on a launch failure, on `timeout`, `aborted` and `sandbox_failed` runs, on an invalid isolation setting, and when the `codex --version` preflight fails
-- `isolated` — effective isolation (see [Isolation](#isolation)); `ignoreUserConfig` — same as `isolated` (kept for compatibility); `disabledFeatures` — the features passed to `--disable`, `apps` included when isolated; `windowsSandbox` — the backend passed on (`elevated` / `unelevated`), `null` unless one was
-- `warnings` — relay-generated messages, also printed to stderr apart from Codex's own stderr: missing Windows config file or key, no model on an isolated run, a running or uncheckable `node_repl.exe` (Windows only, under the conditions in [Environment and Windows](#environment-and-windows)), `--resume-last`, MCP events without an id
+- `stderrTail` — up to 20 nonblank lines from the final 64 KiB of stderr; a partial first line is marked as truncated. Present on every run that did not complete (`failed`, `timeout`, `aborted`, `sandbox_failed`), absent on `completed`, `codex_unavailable`, the invalid-isolation-setting `failed` and the below-minimum-version `failed` (Codex never ran). Read `stderrPath` for the complete diagnostics.
+- `error` — present on a launch failure, on `timeout`, `aborted` and `sandbox_failed` runs, on an invalid isolation setting, on an isolated run below the minimum Codex version, and when the `codex --version` preflight fails
+- `isolated` — effective isolation (see [Isolation](#isolation)); `ignoreUserConfig` — same as `isolated` (kept for compatibility); `disabledFeatures` — the features passed to `--disable`, `apps`, `plugins` and `remote_plugin` included when isolated; `windowsSandbox` — the backend passed on (`elevated` / `unelevated`), `null` unless one was
+- `warnings` — relay-generated messages, also printed to stderr apart from Codex's own stderr: missing Windows config file or key, no model on an isolated run, an unreadable `codex --version` on an isolated run, a running or uncheckable `node_repl.exe` (Windows only, under the conditions in [Environment and Windows](#environment-and-windows)), `--resume-last`, MCP events without an id
 - `mcpCalls` — `{count, names: [{server, tool}]}`: distinct MCP tool calls (one per item id, started-only and failed ones included) and their distinct server/tool pairs; arguments and results are never copied. `mcpViolation` — `true` when any such call happened in an isolated run or one with a known `read-only` sandbox (an unqualified, non-isolated resume has no known sandbox). It is an audit field, not an exit policy: **callers must reject a read-only or isolated result with `mcpViolation: true`.**
 - `sandboxFailureReasons` — the canonical phrases that matched (empty unless `sandbox_failed`)
 - `childExitCode` — Codex's own exit code, `null` if it never ran or died on a signal; `watchdogFired` — whether the `--timeout` watchdog fired; `abortSignal` — the signal that killed the relay on an `aborted` run, else `null`. These keep the underlying facts when a higher-priority status wins.
@@ -248,8 +254,8 @@ The helper blocks until Codex finishes. Back it with whatever your orchestrator 
   error (bad args, empty brief, an `--out-dir` another relay holds) exits with code 2 *before* writing
   any file — so check the exit code too, don't only watch for the file; in a busy `--out-dir` an
   existing `result.json` is the other relay's. (A missing `codex` binary exits 127 but *does* write a
-  `result.json` with status `codex_unavailable`; an invalid Windows isolation setting exits 2 *with* a
-  `result.json` of status `failed`.)
+  `result.json` with status `codex_unavailable`; an invalid Windows isolation setting, or an isolated
+  run on a codex-cli below 0.124.0, exits 2 *with* a `result.json` of status `failed`.)
 
 Trust the working tree and the process state over any progress display. A run is finished when the
 process has exited and `result.json` is written — not when a status line says so.
@@ -301,6 +307,12 @@ process has exited and `result.json` is written — not when a status line says 
   value; for an ambiguous one or a file the scan cannot follow, see the next bullets. Or, if you
   accept loading your full user config (MCP servers and apps included), run `--no-isolated` without
   `--ignore-user-config`.
+- **`status: failed`, exit 2, error `isolation needs codex-cli 0.124.0 or later`:** the `codex` first
+  on PATH is older than the isolation floor (see [Isolation](#isolation)). Codex was never
+  dispatched. Run `codex update` (or reinstall a current CLI) and check `codex --version`; or, if you
+  accept loading your full user config, plugins included, run `--no-isolated` without
+  `--ignore-user-config`. A bare `Unknown feature flag: <name>` from Codex itself, with exit 1, means
+  a `--disable` name this Codex does not know reached it, for example one you passed yourself.
   - Ambiguous: after a line that holds `"""` or `'''` (outside a full-line comment) or that leaves an
     array or inline table open, any later line that mentions `windows` or `sandbox` as a whole word
     (any case, even in a string or comment; `sandbox_mode` and `[sandbox_workspace_write]` do not count)
@@ -384,8 +396,8 @@ codex exec [isolation] --json -o <final.txt> -s workspace-write [-m model] [-c m
 codex exec [-s mode] resume <threadId>|--last --json -o <final.txt> [-m model] [-c model_reasoning_effort=<level>] [-c agents.default_subagent_model=<name>] [-c agents.default_subagent_reasoning_effort=<level>] [-c web_search=<mode>] [-c sandbox_workspace_write.network_access=true] [isolation] - < delta-brief.txt  # resume
 ```
 
-where `[isolation]` is any `--disable <feature>` flags (always), plus `--ignore-user-config --disable apps`
-on an isolated run, plus `-c windows.sandbox=<value>` on Windows when an isolated run found a backend.
+where `[isolation]` is any `--disable <feature>` flags (always), plus `--ignore-user-config --disable apps
+--disable plugins --disable remote_plugin` on an isolated run, plus `-c windows.sandbox=<value>` on Windows when an isolated run found a backend.
 
 On resume, the helper places an explicit `--sandbox`/`--read-only` or fleet-lane sandbox before the
 `resume` subcommand so Codex applies it to the resumed turn. Without one, Codex uses its active config.

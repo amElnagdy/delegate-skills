@@ -50,10 +50,12 @@ as designed-for, not yet proven.)
   still exit `0` then, so the relay reports such a run as `sandbox_failed` (exit 1), never `completed`.
   Its `node_repl.exe` check is warn-only and skipped once the CLI is known fixed.
 - A sandboxed run gets a `PATH` without `WindowsApps` entries.
-- Read-only lanes run isolated by default on every platform. On Windows the relay then also reads only
-  the `[windows] sandbox` value from Codex's `config.toml` and passes it on: a missing value is a
-  warning, an invalid, duplicate, ambiguous or unreadable one stops the run (`failed`, exit 2, with a
-  `result.json`).
+- Read-only lanes run isolated by default on every platform: no user config, no account connectors and
+  no plugin tools (`--no-isolated` or `"isolated": false` opts out). Isolation needs codex-cli 0.124.0
+  or later; below it the run stops (`failed`, exit 2, with a `result.json`). On Windows the relay then
+  also reads only the `[windows] sandbox` value from Codex's `config.toml` and passes it on: a missing
+  value is a warning, an invalid, duplicate, ambiguous or unreadable one stops the run (`failed`, exit
+  2, with a `result.json`).
 
 Details for each: [references/dispatch-and-poll.md](references/dispatch-and-poll.md#environment-and-windows).
 
@@ -81,7 +83,7 @@ orchestrators use that same directory — if unsure where it landed, run
 ```bash
 node "<skill-dir>/scripts/relay.mjs" --brief brief.txt --cd /path/to/repo
 # read-only (review/diagnosis, no edits):   add --read-only
-# isolated run (ignore user config, disable apps): add --isolated   (default only for a read-only --lane; --read-only alone does not isolate; --no-isolated opts out)
+# isolated run (ignore user config, disable apps and plugins; codex-cli 0.124.0+): add --isolated   (default only for a read-only --lane; --read-only alone does not isolate; --no-isolated opts out)
 # subagent defaults:                        add --subagent-model <name> --subagent-effort <level>  (again on every resume)
 # web search mode (disabled|cached|indexed|live): add --web-search live  (again on every resume)
 # network inside the sandbox (gh, curl, installs): add --network-access  (on resume: --sandbox workspace-write --network-access)
@@ -113,7 +115,7 @@ when it returns:
   with code 2 and a stderr message and writes no result file of its own, so check the exit code too; any
   `result.json` in a busy `--out-dir` belongs to the other relay. A missing `codex` binary exits 127 but
   *does* write a `result.json` with status `codex_unavailable`, and an invalid Windows isolation setting
-  exits 2 with a `result.json` of status `failed`.)
+  or an isolated run on a codex-cli below 0.124.0 exits 2 with a `result.json` of status `failed`.)
 
 Do not trust progress trackers over reality: a run is finished when `result.json` is written and the
 process has exited. Read the working tree, not a status line. The implementer's full report is

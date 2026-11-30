@@ -381,6 +381,12 @@ Per skill — platform, CLI version, and what the run exercised:
   calls, a write attempt was denied and the repo stayed clean; with codex-cli 0.162.1 first on PATH
   the same command printed the upgrade-first `node_repl.exe` warning and, on the
   `setup refresh had errors` signature, reported `sandbox_failed` (exit 1) although Codex exited 0.
+  Windows 11, native PowerShell, `codex` codex-cli 0.172.0: an isolated `--read-only` run with
+  `--disable apps`, `--disable plugins` and `--disable remote_plugin` (plus `--ignore-user-config` and
+  `-c windows.sandbox=elevated`) completed with exit 0, no relay warnings and no MCP calls; a write
+  attempt was denied and the repo stayed clean. Whether a plugin MCP server starts was not observed:
+  installed plugins were present, but neither this run nor an `apps`-only control printed any MCP
+  server line on stderr, and both listed the same model-visible tools.
   Contract-tested in `test/codex-isolation.mjs` (hermetic fake `codex`): isolation precedence and
   argument placement, the bounded `config.toml` scanner, sandbox-failure classification, MCP-call
   accounting, the version-aware process check, and `--out-dir` locking. No Linux live run is recorded.

@@ -62,10 +62,13 @@
  *   --session <id>          Continue a specific Codex session by thread id (from a prior
  *                           result.json). Mutually exclusive with --resume-last.
  *   --isolated              Isolate Codex from ambient user configuration: pass
- *                           --ignore-user-config and --disable apps (ignoring the config alone does
- *                           not remove account connectors), and on Windows preserve a configured
- *                           sandbox backend as `-c windows.sandbox=<value>`. Default: on for a --lane
- *                           whose resolved sandbox is read-only, off otherwise.
+ *                           --ignore-user-config and --disable apps, plugins and remote_plugin
+ *                           (ignoring the config alone removes neither account connectors nor
+ *                           installed plugins and their MCP servers, so an isolated run has no
+ *                           plugin tools), and on Windows preserve a configured sandbox backend as
+ *                           `-c windows.sandbox=<value>`. Needs codex-cli 0.124.0 or later (see
+ *                           Minimum version). Default: on for a --lane whose resolved sandbox is
+ *                           read-only, off otherwise.
  *   --no-isolated           Opt out of that default. Precedence: the last of --isolated /
  *                           --no-isolated, then the lane's `isolated` dial, then the read-only-lane
  *                           default. --clean-env is independent of isolation.
@@ -75,7 +78,8 @@
  *                           explicit --model does not restore a custom provider.
  *   --disable <feature>     Disable a Codex feature (repeatable). The name must start with a letter
  *                           or digit, followed by letters, digits, . _ : / -.
- *                           Isolation always disables `apps` as well; duplicates are dropped.
+ *                           Isolation always disables `apps`, `plugins` and `remote_plugin` as
+ *                           well; duplicates are dropped.
  *   --clean-env             Launch Codex and its version preflight with only runtime basics.
  *                           Changes inherited variables only; does not protect files or other
  *                           same-user secrets.
@@ -108,6 +112,14 @@
  * or unrecognised version keeps the check.
  * A sandboxed cwd under %TEMP% can be denied to the sandbox user; use an accessible workspace.
  *
+ * Minimum version: an isolated run needs codex-cli 0.124.0 or later. `codex exec
+ * --ignore-user-config` arrived in 0.122.0 and the `remote_plugin` feature in 0.124.0, and Codex
+ * rejects an unknown `--disable` name ("Unknown feature flag") before running. The relay compares
+ * the `codex --version` result with that floor: an older version (a prerelease counts as its
+ * x.y.z) stops before dispatch with status "failed", exit 2 and a published result.json; output it
+ * cannot read as a codex-cli version adds a warning and the run proceeds. A non-isolated run is
+ * not checked.
+ *
  * Result: written to <out-dir>/result.json and summarized on stdout —
  *   status, exitCode, signal, codexVersion, threadId (for a later resume), finalMessage
  *   (Codex's own report), touchedFiles (git porcelain, null if git can't report), stderrTail on a
@@ -128,7 +140,8 @@
  *
  * Exit codes: a pre-run usage error (bad/missing args, empty brief, a busy --out-dir) exits 2
  * before any run and writes no result file; a missing `codex` binary exits 127; sandbox_failed
- * exits 1; an invalid Windows isolation setting exits 2 with a result; otherwise the exit code
+ * exits 1; an invalid Windows isolation setting or an isolated run on a codex-cli below the
+ * minimum version exits 2 with a result; otherwise the exit code
  * mirrors Codex's own (0 success, non-zero failure).
  * If the child dies on a signal, the exit code is 128 plus the signal number and
  * `result.json` records the signal.
@@ -179,6 +192,13 @@ const BARE_TOKEN = /^[a-z][a-z0-9-]*$/i;
 // Feature names reach cmd.exe too, so they get the same shell-safe token shape.
 const SAFE_FEATURE = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
 const WINDOWS_SANDBOX_VALUES = new Set(["elevated", "unelevated"]);
+// Isolation disables these features: `apps` drops ChatGPT-account connectors, and `plugins` plus
+// `remote_plugin` stop installed plugins (including account-synced remote plugins) from starting
+// their MCP servers, which ignoring the user config alone does not prevent.
+export const ISOLATION_FEATURES = Object.freeze(["apps", "plugins", "remote_plugin"]);
+// Oldest codex-cli that accepts every isolation flag: `remote_plugin` first shipped in 0.124.0
+// (`--ignore-user-config` in 0.122.0), and Codex rejects an unknown --disable name.
+export const MIN_ISOLATION_VERSION = Object.freeze([0, 124, 0]);
 
 // Codex config scanning: fixed-size reads. A line is the bytes before its "\n", or before the end
 // of the file (the "\r" of a CRLF ending counts); one longer than this is invalid, and its bytes
@@ -394,7 +414,7 @@ function parseArgs(argv) {
     ignoreUserConfig: opts.ignoreUserConfigFlag,
   });
   opts.ignoreUserConfig = opts.isolated;
-  opts.disabledFeatures = [...new Set([...(opts.isolated ? ["apps"] : []), ...opts.disable])];
+  opts.disabledFeatures = [...new Set([...(opts.isolated ? ISOLATION_FEATURES : []), ...opts.disable])];
   // A resume inherits neither the lane nor isolation, sandbox or feature flags, so the printed
   // resume hint repeats whichever of them this run was given explicitly.
   opts.resumeFlags = [];
@@ -438,6 +458,25 @@ export function hasWindowsDesktopAclFix(version) {
   const [major, minor, patch] = match.slice(1, 4).map(Number);
   if (match[4]) return major === 0 && minor === 163 && patch === 0;
   return major > 0 || minor >= 163;
+}
+
+const CODEX_CLI_VERSION = /^(?:codex-cli[ \t]+)?(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+/**
+ * Does this `codex --version` output meet the isolation floor (MIN_ISOLATION_VERSION)?
+ * "supported" at or above it, "unsupported" below it, "unknown" when the output is not one
+ * codex-cli version line. A prerelease or build suffix is ignored, so 0.124.0-alpha.1 counts as
+ * 0.124.0 (it already has `remote_plugin`) and 0.123.0-alpha.8 counts as 0.123.0.
+ */
+export function isolationVersionStatus(version) {
+  if (typeof version !== "string") return "unknown";
+  const match = CODEX_CLI_VERSION.exec(version.trim());
+  if (!match) return "unknown";
+  const parts = match.slice(1, 4).map(Number);
+  for (let i = 0; i < MIN_ISOLATION_VERSION.length; i += 1) {
+    if (parts[i] !== MIN_ISOLATION_VERSION[i]) return parts[i] > MIN_ISOLATION_VERSION[i] ? "supported" : "unsupported";
+  }
+  return "supported";
 }
 
 /**
@@ -1662,6 +1701,28 @@ function reportVersionFailure(opts, writeResult, run, error, probeTimeoutMs, sca
   process.exit(result.exitCode);
 }
 
+function reportUnsupportedIsolationVersion(opts, writeResult, run, version, floor, scanner) {
+  // A sandbox signature the probe printed still outranks this failure, as everywhere else.
+  const reasons = scanner.reasons();
+  const outcome = reasons.length ? mapOutcome({ sandboxFailureReasons: reasons }) : { status: "failed", exitCode: 2 };
+  const message = `isolation needs codex-cli ${floor} or later, found ${JSON.stringify(version.slice(0, 120))}: it disables the ` +
+    `${ISOLATION_FEATURES.join(", ")} features, and an older Codex rejects a feature name it does not know. ` +
+    "Codex was not dispatched; upgrade with codex update, or run without isolation " +
+    "(--no-isolated, or a lane's \"isolated\": false; --ignore-user-config always isolates).";
+  const result = writeResult({
+    ...outcome,
+    signal: null,
+    threadId: null,
+    finalMessage: "",
+    touchedFiles: gitTouchedFiles(opts.cd),
+    sandboxFailureReasons: reasons,
+    error: message,
+  });
+  printSummary(result, run.resultPath, opts.resumeFlags);
+  process.stderr.write(`relay: ${message}\n`);
+  process.exit(result.exitCode);
+}
+
 function spawnShellLaunch(binary, argv, options, useShell) {
   if (!useShell) return spawn(binary, argv, options);
   // Node 24 warns when shell:true is paired with an args array. The args here
@@ -1914,6 +1975,18 @@ export function main(argv = process.argv.slice(2), deps = {}) {
   if (probe.error) {
     reportVersionFailure(opts, writeResult, run, probe.error, probeTimeoutMs, scanner);
     return;
+  }
+  if (opts.isolated) {
+    const floor = MIN_ISOLATION_VERSION.join(".");
+    const support = isolationVersionStatus(probe.version);
+    if (support === "unsupported") {
+      reportUnsupportedIsolationVersion(opts, writeResult, run, probe.version, floor, scanner);
+      return;
+    }
+    if (support === "unknown") {
+      warnings.add(`could not read a codex-cli version from ${JSON.stringify(probe.version.slice(0, 120))}: isolation needs ` +
+        `codex-cli ${floor} or later, and an older Codex exits with "Unknown feature flag" before running.`);
+    }
   }
 
   // Recomputed now that the backend is resolved and the version is known: a known-fixed CLI or an

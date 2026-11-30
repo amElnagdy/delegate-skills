@@ -44,7 +44,7 @@ const DRIVER = join(FIXTURES, "relay-driver.mjs");
 const IS_WIN = process.platform === "win32";
 const WIN_ONLY = IS_WIN ? false : "Windows-only behaviour";
 const POSIX_ONLY = IS_WIN ? "POSIX-only behaviour (real signals / launch errors)" : false;
-const FAKE_VERSION = "codex-cli 0.0.0-fake-relay-test";
+const FAKE_VERSION = "codex-cli 0.124.0-fake-relay-test";
 const OWNED_MARKER = ".relay-test-owned";
 const NODE_DIR = dirname(process.execPath);
 const SYSTEM32 = IS_WIN ? join(process.env.SystemRoot || "C:\\Windows", "System32") : null;
@@ -396,7 +396,10 @@ const LEGACY_RESULT_FIELDS = [
 
 const WIN_ELEVATED = lines("[windows]", 'sandbox = "elevated"', "");
 const BACKEND = IS_WIN ? ["-c", "windows.sandbox=elevated"] : [];
-const ISOLATION_GROUP = ["--ignore-user-config", "--disable", "apps", ...BACKEND];
+// The isolation features in the relay's fixed order (follow-up to PR #164: plugins and remote_plugin).
+const ISOLATION_FEATURE_NAMES = ["apps", "plugins", "remote_plugin"];
+const ISOLATION_DISABLES = ISOLATION_FEATURE_NAMES.flatMap((name) => ["--disable", name]);
+const ISOLATION_GROUP = ["--ignore-user-config", ...ISOLATION_DISABLES, ...BACKEND];
 
 /** Fixture whose Windows config carries the elevated backend (a no-op requirement on POSIX). */
 function isolatedFixture(t) {
@@ -420,6 +423,13 @@ const RUNNING_WARNING =
   "node_repl.exe is running: this CLI may predate the Windows Desktop ACL fix. " +
   "Upgrade with codex update (stable 0.163.0+) or reinstall a current stable CLI, then check codex --version on PATH. " +
   "If upgrading is unavailable, quit Codex Desktop fully (from the tray) and stop other runs using node_repl.exe.";
+const unreadableVersionWarning = (version) =>
+  `could not read a codex-cli version from ${JSON.stringify(version)}: isolation needs codex-cli 0.124.0 or later, ` +
+  'and an older Codex exits with "Unknown feature flag" before running.';
+const unsupportedVersionError = (version) =>
+  `isolation needs codex-cli 0.124.0 or later, found ${JSON.stringify(version)}: it disables the apps, plugins, remote_plugin ` +
+  "features, and an older Codex rejects a feature name it does not know. Codex was not dispatched; upgrade with codex update, " +
+  "or run without isolation (--no-isolated, or a lane's \"isolated\": false; --ignore-user-config always isolates).";
 const unavailableWarning = (reason) =>
   `process preflight unavailable (${reason}): could not check node_repl.exe. ` +
   "Upgrade with codex update (stable 0.163.0+) or reinstall a current stable CLI, then check codex --version on PATH.";
@@ -504,7 +514,7 @@ describe("relay exports (contract)", () => {
       "main", "buildArgv", "resolveIsolation", "windowsRuntimeChecks", "isValidFeatureName",
       "scanWindowsSandbox", "readWindowsSandboxSetting", "resolveCodexConfigPath", "mapOutcome",
       "createSandboxSignatureScanner", "createEventAccumulator", "checkNodeRepl", "helpTextFrom",
-      "hasWindowsDesktopAclFix", "sandboxFailureHint",
+      "hasWindowsDesktopAclFix", "sandboxFailureHint", "isolationVersionStatus",
     ];
     const missing = functions.filter((name) => typeof mod[name] !== "function");
     for (const name of ["MAX_CONFIG_LINE_BYTES", "CONFIG_READ_CHUNK_BYTES", "MAX_CONFIG_NESTING_DEPTH"]) {
@@ -516,6 +526,47 @@ describe("relay exports (contract)", () => {
   // Review loop 4: the config scanner's value-context tracker is bounded.
   it("exports MAX_CONFIG_NESTING_DEPTH = 256", () => {
     assert.equal(R().MAX_CONFIG_NESTING_DEPTH, 256);
+  });
+
+  it("exports the frozen isolation feature list and version floor", () => {
+    assert.deepEqual([...R().ISOLATION_FEATURES], ISOLATION_FEATURE_NAMES);
+    assert.ok(Object.isFrozen(R().ISOLATION_FEATURES), "ISOLATION_FEATURES is frozen");
+    assert.deepEqual([...R().MIN_ISOLATION_VERSION], [0, 124, 0]);
+    assert.ok(Object.isFrozen(R().MIN_ISOLATION_VERSION), "MIN_ISOLATION_VERSION is frozen");
+  });
+});
+
+describe("isolationVersionStatus", () => {
+  const status = (version) => fn("isolationVersionStatus")(version);
+
+  it("is supported at and above codex-cli 0.124.0, prereleases counted as their x.y.z", () => {
+    for (const version of [
+      "codex-cli 0.124.0", "0.124.0", "  codex-cli 0.124.0\n", "codex-cli 0.124.0\r\n", "codex-cli\t0.124.0",
+      "codex-cli 0.124.1", "codex-cli 0.125.0", "codex-cli 0.172.0", "0.1000.0", "1.0.0", "codex-cli 2.0.0",
+      "codex-cli 0.124.0-alpha.1", "0.124.0-alpha.3", "codex-cli 0.172.0+build.7", FAKE_VERSION,
+    ]) {
+      assert.equal(status(version), "supported", JSON.stringify(version));
+    }
+  });
+
+  it("is unsupported below 0.124.0, prereleases of older versions included", () => {
+    for (const version of [
+      "codex-cli 0.123.0", "0.123.0", "codex-cli 0.123.9", "codex-cli 0.122.0", "codex-cli 0.108.0",
+      "codex-cli 0.0.0", "0.9.999", "codex-cli 0.123.0-alpha.8", "codex-cli 0.0.0-fake-relay-test", "0.99.999+build",
+    ]) {
+      assert.equal(status(version), "unsupported", JSON.stringify(version));
+    }
+  });
+
+  it("is unknown for anything that is not one codex-cli version line", () => {
+    for (const version of [
+      null, undefined, 124, "", "   ", "unknown", "codex-cli", "0.124", "v0.124.0", "codex-cli v0.124.0",
+      "codex 0.124.0", "fake-cli 0.0.0-smoke", "Codex-CLI 0.124.0", "codex-cli 0.124.0 (extra)",
+      "codex-cli 0.124.0\nextra line", "warning: noisy\ncodex-cli 0.124.0", "codex-cli 0.124.0.1", "codex-cli 0.124.x",
+      "codex-cli 0.124.0-", "codex-cli 0.124.0+", ["codex-cli 0.124.0"], new String("codex-cli 0.124.0"),
+    ]) {
+      assert.equal(status(version), "unknown", inspect(version));
+    }
   });
 });
 
@@ -5562,9 +5613,26 @@ describe("integration: argv and result contract", { concurrency: 4 }, () => {
     const exec = onlyExec(fx);
     assert.deepEqual(exec.argv, ["exec", ...ISOLATION_GROUP, "--json", "-o", join(run.outDir, "final.txt"), "-s", "read-only", "-"]);
     assert.equal(run.result.isolated, true);
-    assert.ok(run.result.disabledFeatures.includes("apps"));
+    assert.deepEqual(run.result.disabledFeatures, ISOLATION_FEATURE_NAMES);
     assert.equal(run.result.windowsSandbox, IS_WIN ? "elevated" : null);
     expectWarnings(run.result, [RE.noModel]);
+  });
+
+  it("isolated resume by id disables apps, plugins and remote_plugin after the target", { timeout: 60_000 }, async (t) => {
+    const fx = isolatedFixture(t);
+    fx.scenario({ steps: [op.final("ok")] });
+    const run = await fx.run(["--read-only", "--isolated", "--model", "m", "--session", "thread-abc"]);
+    expectOutcome(run, "completed", 0);
+    const argv = onlyExec(fx).argv;
+    const target = argv.indexOf("thread-abc");
+    assert.ok(target > argv.indexOf("resume"), argv.join(" "));
+    for (const name of ISOLATION_FEATURE_NAMES) {
+      const at = argv.findIndex((token, i) => token === "--disable" && argv[i + 1] === name);
+      assert.ok(at > target, `--disable ${name} follows the resume target: ${argv.join(" ")}`);
+    }
+    assert.equal(argv.filter((token) => token === "--disable").length, ISOLATION_FEATURE_NAMES.length, "exactly the three pairs");
+    assert.deepEqual(run.result.disabledFeatures, ISOLATION_FEATURE_NAMES);
+    expectWarnings(run.result, []);
   });
 
   it("isolated resume by id: sandbox before resume; isolation and backend after the target", { timeout: 60_000 }, async (t) => {
@@ -5679,17 +5747,17 @@ describe("integration: argv and result contract", { concurrency: 4 }, () => {
     assert.deepEqual(onlyExec(fx).argv, ["exec", "-s", "workspace-write", "resume", "thread-abc", "--json", "-o", join(run.outDir, "final.txt"), "-"]);
   });
 
-  it("the feature list is deduplicated in stable order and always keeps apps under isolation", { timeout: 60_000 }, async (t) => {
+  it("the feature list is deduplicated in stable order and always keeps the isolation features", { timeout: 60_000 }, async (t) => {
     const fx = makeFixture(t);
     fx.scenario({ steps: [op.final("ok")] });
-    const run = await fx.run(["--isolated", "--model", "m", "--disable", "web_search", "--disable", "foo", "--disable", "web_search", "--disable", "apps"]);
+    const run = await fx.run(["--isolated", "--model", "m", "--disable", "web_search", "--disable", "foo", "--disable", "web_search",
+      "--disable", "apps", "--disable", "remote_plugin"]);
     expectOutcome(run, "completed", 0);
     const argv = onlyExec(fx).argv;
     const disables = argv.flatMap((token, i) => (token === "--disable" ? [argv[i + 1]] : []));
     assert.equal(new Set(disables).size, disables.length, `no duplicates: ${disables}`);
-    assert.deepEqual([...disables].sort(), ["apps", "foo", "web_search"]);
-    assert.ok(disables.indexOf("web_search") < disables.indexOf("foo"), "user-specified features keep first-seen order");
-    assert.deepEqual([...run.result.disabledFeatures].sort(), ["apps", "foo", "web_search"]);
+    assert.deepEqual(disables, [...ISOLATION_FEATURE_NAMES, "web_search", "foo"], "isolation features first, then first-seen user order");
+    assert.deepEqual(run.result.disabledFeatures, [...ISOLATION_FEATURE_NAMES, "web_search", "foo"]);
   });
 
   it("a feature disable without isolation is passed through alone; apps is not added", { timeout: 60_000 }, async (t) => {
@@ -5755,9 +5823,11 @@ describe("integration: isolation defaults, precedence and opt-out", { concurrenc
     expectOutcome(run, "completed", 0);
     const argv = onlyExec(fx).argv;
     const bundled = argv.includes("--ignore-user-config");
-    assert.equal(argv.some((token, i) => token === "--disable" && argv[i + 1] === "apps"), bundled, `--disable apps travels with --ignore-user-config: ${argv.join(" ")}`);
+    for (const name of ISOLATION_FEATURE_NAMES) {
+      assert.equal(argv.some((token, i) => token === "--disable" && argv[i + 1] === name), bundled, `--disable ${name} travels with --ignore-user-config: ${argv.join(" ")}`);
+      assert.equal(run.result.disabledFeatures.includes(name), bundled, name);
+    }
     assert.equal(run.result.isolated, bundled, `result.isolated matches argv: ${argv.join(" ")}`);
-    assert.equal(run.result.disabledFeatures.includes("apps"), bundled);
     return { run, argv, bundled };
   }
 
@@ -5815,6 +5885,90 @@ describe("integration: isolation defaults, precedence and opt-out", { concurrenc
   it("a non-isolated run raises no no-model warning", { timeout: 60_000 }, async (t) => {
     const plain = await isolationOf(t, ["--lane", "ww"]);
     assert.equal(warningMatches(plain.run.result, RE.noModel).length, 0);
+  });
+});
+
+// =============================================================================================
+// INTEGRATION: isolation needs codex-cli 0.124.0 or later (remote_plugin; follow-up to PR #164)
+// =============================================================================================
+
+describe("integration: isolation version floor", { concurrency: 4 }, () => {
+  const OLD = "codex-cli 0.123.0";
+  const LANES = { plan: { implementer: "codex", readOnly: true, model: "model-lane" } };
+
+  async function runOn(t, version, args, { stderr } = {}) {
+    const fx = isolatedFixture(t);
+    fx.lanes(LANES);
+    fx.scenario({ version: { stdout: `${version}\n`, ...(stderr ? { stderr } : {}) }, steps: [op.final("ok")] });
+    const run = await fx.run(args, { env: { RELAY_TEST_PREFLIGHT: "not-running" } });
+    return { fx, run };
+  }
+
+  function expectRefused(fx, run, version) {
+    expectOutcome(run, "failed", 2);
+    assert.equal(run.result.error, unsupportedVersionError(version));
+    assert.equal(run.result.codexVersion, version);
+    assert.equal(run.result.isolated, true);
+    assert.deepEqual(run.result.disabledFeatures, ISOLATION_FEATURE_NAMES);
+    assert.equal(run.result.childExitCode, null);
+    assert.equal(fx.execInvocations().length, 0, "Codex was not dispatched");
+    assert.equal(fx.traceCount("preflight"), 0, "the version floor stops the run before any process preflight");
+    assert.ok(run.stderr.includes(unsupportedVersionError(version)), "the reason is also written to stderr");
+  }
+
+  const REFUSED = [
+    ["--isolated", ["--read-only", "--isolated", "--model", "m"]],
+    ["a read-only lane's default isolation", ["--lane", "plan"]],
+    ["--ignore-user-config, even with --no-isolated", ["--ignore-user-config", "--no-isolated", "--model", "m"]],
+    ["an isolated resume by id", ["--read-only", "--isolated", "--model", "m", "--session", "thread-abc"]],
+    ["an isolated resume --last", ["--read-only", "--isolated", "--model", "m", "--resume-last"]],
+  ];
+  for (const [title, args] of REFUSED) {
+    it(`refuses ${title} below 0.124.0: failed / exit 2 with a published result`, { timeout: 60_000 }, async (t) => {
+      const { fx, run } = await runOn(t, OLD, args);
+      expectRefused(fx, run, OLD);
+    });
+  }
+
+  it("refuses a 0.123.0 prerelease that already had remote_plugin: the floor is the stated x.y.z", { timeout: 60_000 }, async (t) => {
+    const { fx, run } = await runOn(t, "codex-cli 0.123.0-alpha.8", ["--read-only", "--isolated", "--model", "m"]);
+    expectRefused(fx, run, "codex-cli 0.123.0-alpha.8");
+  });
+
+  it("a sandbox signature from the version probe still outranks the floor failure", { timeout: 60_000 }, async (t) => {
+    const { fx, run } = await runOn(t, OLD, ["--read-only", "--isolated", "--model", "m"], { stderr: "setup refresh had errors\n" });
+    expectOutcome(run, "sandbox_failed", 1);
+    assert.deepEqual(run.result.sandboxFailureReasons, ["setup refresh had errors"]);
+    assert.equal(run.result.error, unsupportedVersionError(OLD));
+    assert.equal(fx.execInvocations().length, 0, "Codex was not dispatched");
+  });
+
+  for (const version of ["codex-cli 0.124.0", "codex-cli 0.124.0-alpha.1", "codex-cli 0.172.0"]) {
+    it(`dispatches an isolated run on ${version} with no version warning`, { timeout: 60_000 }, async (t) => {
+      const { fx, run } = await runOn(t, version, ["--read-only", "--isolated", "--model", "m"]);
+      expectOutcome(run, "completed", 0);
+      assert.ok(hasSequence(onlyExec(fx).argv, ISOLATION_DISABLES), onlyExec(fx).argv.join(" "));
+      expectWarnings(run.result, []);
+    });
+  }
+
+  for (const [title, args] of [["--no-isolated on a read-only lane", ["--lane", "plan", "--no-isolated"]], ["no isolation at all", ["--model", "m"]]]) {
+    it(`does not check the version for ${title}`, { timeout: 60_000 }, async (t) => {
+      const { fx, run } = await runOn(t, OLD, args);
+      expectOutcome(run, "completed", 0);
+      assert.equal(run.result.isolated, false);
+      const argv = onlyExec(fx).argv;
+      assert.ok(!argv.includes("--ignore-user-config") && !argv.includes("plugins") && !argv.includes("remote_plugin"), argv.join(" "));
+      expectWarnings(run.result, []);
+    });
+  }
+
+  it("an unreadable version warns once and still dispatches the isolated run", { timeout: 60_000 }, async (t) => {
+    const { fx, run } = await runOn(t, "unknown", ["--read-only", "--isolated", "--model", "m"]);
+    expectOutcome(run, "completed", 0);
+    assert.deepEqual(run.result.warnings, [unreadableVersionWarning("unknown")]);
+    assert.ok(run.stderr.includes(unreadableVersionWarning("unknown")), "the warning is also written to stderr");
+    assert.equal(fx.execInvocations().length, 1);
   });
 });
 
@@ -6178,14 +6332,16 @@ describe("integration: process preflight", { concurrency: 4 }, () => {
   });
 
   it("old and unknown Windows CLI retain upgrade-first warning", { skip: WIN_ONLY, timeout: 60_000 }, async (t) => {
+    // [title, probe stdout, stored version, isolation floor readable]: an unreadable version also
+    // gets the isolation-floor warning, ahead of the process warning.
     const cases = [
-      ["0.162.1", `${VERSION_OLD}\n`, VERSION_OLD],
-      ["an untested 0.163.0 alpha", `${VERSION_UNTESTED_ALPHA}\n`, VERSION_UNTESTED_ALPHA],
-      ["malformed stdout (a fixed-looking banner with an extra line)", `${VERSION_FIXED}\nextra line\n`, `${VERSION_FIXED}\nextra line`],
-      ['the literal "unknown"', "unknown\n", "unknown"],
-      ["empty stdout (stored as unknown)", "", "unknown"],
+      ["0.162.1", `${VERSION_OLD}\n`, VERSION_OLD, true],
+      ["an untested 0.163.0 alpha", `${VERSION_UNTESTED_ALPHA}\n`, VERSION_UNTESTED_ALPHA, true],
+      ["malformed stdout (a fixed-looking banner with an extra line)", `${VERSION_FIXED}\nextra line\n`, `${VERSION_FIXED}\nextra line`, false],
+      ['the literal "unknown"', "unknown\n", "unknown", false],
+      ["empty stdout (stored as unknown)", "", "unknown", false],
     ];
-    for (const [title, stdout, stored] of cases) {
+    for (const [title, stdout, stored, readable] of cases) {
       const fx = isolatedFixture(t);
       fx.scenario({ version: { stdout }, steps: [op.final("ok")] });
       const run = await fx.run(ISOLATED_ARGS, { env: { RELAY_TEST_PREFLIGHT: "running" } });
@@ -6193,7 +6349,7 @@ describe("integration: process preflight", { concurrency: 4 }, () => {
       assert.equal(run.result.windowsSandbox, "elevated", title);
       assert.equal(run.result.codexVersion, stored, `${title}: the trimmed probe output is what the result stores`);
       assert.equal(fx.traceCount("preflight"), 1, `${title}: not known fixed, so the preflight runs`);
-      assert.deepEqual(run.result.warnings, [RUNNING_WARNING], title);
+      assert.deepEqual(run.result.warnings, readable ? [RUNNING_WARNING] : [unreadableVersionWarning(stored), RUNNING_WARNING], title);
       assert.ok(run.stderr.includes(RUNNING_WARNING), `${title}: the warning is also written to stderr:\n${run.stderr}`);
       assert.equal(fx.execInvocations().length, 1, `${title}: warn-only, Codex is still launched`);
     }
@@ -6210,7 +6366,7 @@ describe("integration: process preflight", { concurrency: 4 }, () => {
     assert.equal(run.result.codexVersion, VERSION_OLD);
     assert.deepEqual(run.result.warnings, [], "neither the running nor the unavailable warning");
     const argv = onlyExec(fx).argv;
-    assert.deepEqual(argv.slice(0, 6), ["exec", "--ignore-user-config", "--disable", "apps", "-c", "windows.sandbox=unelevated"]);
+    assert.deepEqual(argv.slice(0, 10), ["exec", "--ignore-user-config", ...ISOLATION_DISABLES, "-c", "windows.sandbox=unelevated"]);
     assert.equal(argv.filter((token) => token.includes("windows.sandbox")).length, 1);
   });
 
