@@ -441,7 +441,8 @@ Per skill — platform, CLI version, and what the run exercised:
   usage errors, bounded version preflight, missing binary, whole-process-tree timeout/abort cleanup,
   the inherited `WINDSURF_API_KEY` strip at preflight and dispatch, the case-aliased out-dir endpoint
   rejection (asserted on the Windows gate too), and the abort grace window capturing the
-  shutdown-flushed report and ATIF session id. Not run live: `--sandbox` (Research Preview; Linux needs `bwrap`+`socat`),
+  shutdown-flushed report and ATIF session id without truncating a pre-existing `final.txt` (the
+  late-only-report collision regression). Not run live: `--sandbox` (Research Preview; Linux needs `bwrap`+`socat`),
   `--session`/`--resume-last` resume (contract-tested via the fake only), and native Windows (devin
   is a native `.exe` there; contract-tested via the compiled fake).
 - `delegate-setup` — contract-tested: discover JSON shape, config validate/write/load, whole-lane

@@ -107,7 +107,9 @@ watchdog and abort teardown fell the whole process tree instead of orphaning the
   paths. `true` when the detector saw a change, `null` when git couldn't snapshot either side.
   `null` on write-capable runs, where the question doesn't apply
 - `briefPath` / `finalPath` / `exportPath` — the exact brief the relay sent (with the read-only
-  instruction appended under `--read-only`), the final-message file, and the ATIF export
+  instruction appended under `--read-only`), the final-message file, and the ATIF export. `finalPath`
+  is `null` unless the relay itself created `final.txt` (never for a pre-existing or colliding
+  endpoint)
 - `workdir`, `readOnly`, `model`, `session`, `resumeLast`, `cleanEnv`, `keepEnv`, `startedAt`,
   `finishedAt` — `model` is what you asked for; `keepEnv` records names only, never values
 - `stderrTail` — last ~20 stderr lines; present on every run that did not complete (`failed`,
@@ -151,10 +153,14 @@ The helper blocks until Devin finishes. Back it with whatever your orchestrator 
 - **`status: aborted`:** the relay itself was killed (its parent's timeout, a stopped task, a closed
   terminal) and forwarded the kill to `devin`. The result is written before the relay exits; the
   shutdown grace window then refreshes it, so the final report and the ATIF session id that devin
-  flushed while dying still reach the result, alongside the re-sampled `touchedFiles`. Inspect the
-  working tree before re-dispatching. On native Windows a hard kill of the relay is uncatchable (Node
-  supports no `SIGTERM` handler there), so this status may never get written — a relay process that is
-  gone without a `result.json` is an aborted run; inspect the working tree directly.
+  flushed while dying still reach the result, alongside the re-sampled `touchedFiles`. `final.txt` is
+  created only in that refresh, exactly once and exclusively: if the path is already occupied (a file
+  the implementer renamed there, a symlink, or one placed during shutdown) the existing file is left
+  untouched, `finalPath` is `null`, and the collision is reported in `error` while the late report
+  still appears in `finalMessage`. Inspect the working tree before re-dispatching. On native Windows a
+  hard kill of the relay is uncatchable (Node supports no `SIGTERM` handler there), so this status may
+  never get written — a relay process that is gone without a `result.json` is an aborted run; inspect
+  the working tree directly.
 - **`status: failed` with `signal: "SIGKILL"`:** the host ended the child — commonly the OOM killer or
   a supervisor timeout, not an implementer error. Free up host memory or split the task into smaller
   briefs, then re-dispatch.

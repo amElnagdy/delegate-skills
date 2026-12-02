@@ -408,4 +408,37 @@ for (const [mode, expectedStatus, expectedExit, timeout] of [
   h.check("devin abort flush: the shutdown-flushed report and session id reach the result",
     value.finalMessage === "flushed during shutdown" && value.sessionId === "devin-shutdown-session");
 }
+// A late-only report must never truncate a final.txt the relay does not own. Creation is
+// deferred to the grace window and stays exclusive, so an endpoint occupied while the
+// child runs survives byte-for-byte and the collision is surfaced (review follow-up).
+{
+  const workDir = h.freshRepo("work-abort-collision-devin");
+  const outDir = join(h.scratch, "out-abort-collision-devin");
+  const pidFile = join(h.scratch, "pid-abort-collision-devin");
+  const child = h.runRelay("devin", workDir, outDir, [], {
+    SMOKE_MODE: "devin-abort-flush",
+    SMOKE_PID_FILE: pidFile,
+  });
+  h.check("devin abort collision: the fake implementer came up",
+    await h.until(() => existsSync(pidFile), 10_000));
+  // prepareRunDir has completed and the child runs with an empty report: occupy final.txt now.
+  const finalPath = join(outDir, "final.txt");
+  const foreign = "foreign content that must survive\n";
+  writeFileSync(finalPath, foreign);
+  child.kill("SIGTERM");
+  h.check("devin abort collision: the initial aborted result is published during the grace window",
+    await h.until(() => existsSync(join(outDir, "result.json")), 1_500));
+  const exited = await new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), 15_000);
+    child.on("close", () => { clearTimeout(timer); resolve(true); });
+  });
+  h.check("devin abort collision: relay exits after the grace window", exited);
+  h.check("devin abort collision: the foreign final.txt is preserved byte-for-byte",
+    readFileSync(finalPath, "utf8") === foreign);
+  const value = existsSync(join(outDir, "result.json")) ? h.result(outDir) : {};
+  h.check("devin abort collision: the late report still reaches result.json",
+    value.status === "aborted" && value.finalMessage === "flushed during shutdown");
+  h.check("devin abort collision: finalPath is null and the collision is surfaced",
+    value.finalPath === null && /could not safely create final\.txt: EEXIST/.test(value.error ?? ""));
+}
 }

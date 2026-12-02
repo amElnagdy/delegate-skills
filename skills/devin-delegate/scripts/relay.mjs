@@ -746,6 +746,10 @@ function prepareRunDir(opts, brief) {
     briefPath: join(outDir, "brief.txt"),
     exportPath: join(outDir, "session.atif.json"),
     resultPath: join(outDir, "result.json"),
+    // Set only when the relay itself creates final.txt. result.json reports finalPath
+    // from this flag, never from existsSync: a pre-existing file at that name (a
+    // rename, a symlink, or one placed during the abort grace window) is not ours.
+    finalCreated: false,
   };
   const paths = [run.finalPath, run.briefPath, run.exportPath, run.resultPath];
   // On a case-insensitive volume a differently-cased endpoint IS the relay's file:
@@ -813,7 +817,7 @@ function makeResultWriter(opts, version, run, beforeTree, beforeFingerprints) {
       startedAt: run.startedAt,
       finishedAt: new Date().toISOString(),
       briefPath: run.briefPath,
-      finalPath: existsSync(run.finalPath) ? run.finalPath : null,
+      finalPath: run.finalCreated ? run.finalPath : null,
       exportPath: run.exportPath,
       sessionId: null,
       // Absent on write-capable runs would read as "not checked"; null says the
@@ -938,15 +942,22 @@ function dispatchToDevin(opts, brief, run, writeResult, env) {
     while (stderrTail.length > 20) stderrTail.shift();
   };
 
-  const persistFinal = (overwrite) => {
-    const text = (reportBuf + (reportTruncated ? "\n[report truncated by relay at 1 MiB]" : "")).trim();
+  // The report lives in memory until one exclusive create at the end. assembleReport
+  // formats it without touching the filesystem; persistFinal is the single write.
+  const assembleReport = () =>
+    (reportBuf + (reportTruncated ? "\n[report truncated by relay at 1 MiB]" : "")).trim();
+
+  const persistFinal = () => {
+    const text = assembleReport();
     if (!text) return { text: "", error: null };
     try {
-      // final.txt is deliberately created only once, exclusively: this refuses a symlink
-      // or case-aliased endpoint, or one an implementer renamed a file to. The abort
-      // grace window re-assembles the report from stdout flushed during shutdown, and
-      // that one refresh overwrites the file the relay itself created.
-      writeFileSync(run.finalPath, `${text}\n`, { encoding: "utf8", mode: PRIVATE_FILE_MODE, flag: overwrite ? "w" : "wx" });
+      // final.txt is created exactly once, exclusively (wx), and only by the relay: this
+      // refuses a symlink, a case-aliased endpoint, or a file an implementer renamed to
+      // `final.txt` — and it is never reopened by pathname, so a file swapped in after
+      // this point is never truncated. An occupied endpoint leaves the existing file
+      // untouched and surfaces the collision in result.json.
+      writeFileSync(run.finalPath, `${text}\n`, { encoding: "utf8", mode: PRIVATE_FILE_MODE, flag: "wx" });
+      run.finalCreated = true;
       return { text, error: null };
     } catch (error) {
       return { text, error: `could not safely create final.txt: ${error.code || error.message}` };
@@ -987,17 +998,21 @@ function dispatchToDevin(opts, brief, run, writeResult, env) {
       settled = true;
       clearWatchdog();
       killChild(child);
+      const abortError = `the relay was killed by ${sig}; devin was terminated with it — inspect the working tree before re-dispatching`;
       try {
-        const final = persistFinal(false);
+        // Publish the aborted result immediately, but defer final.txt: the grace window
+        // below is the only place it is created, exactly once and exclusively. Until
+        // then finalPath stays null, so result.json never claims a file the relay did
+        // not create.
         const abortedFields = {
           status: "aborted",
           exitCode: 128 + (constants.signals[sig] || 15),
           signal: sig,
           sessionId: readSessionId(run.exportPath),
-          finalMessage: final.text,
+          finalMessage: assembleReport(),
           touchedFiles: gitTouchedFiles(opts.cd),
           stderrTail: stderrTail.slice(-20),
-          error: final.error || `the relay was killed by ${sig}; devin was terminated with it — inspect the working tree before re-dispatching`,
+          error: abortError,
         };
         const result = writeResult(abortedFields);
         printSummary(result, run.resultPath);
@@ -1006,18 +1021,16 @@ function dispatchToDevin(opts, brief, run, writeResult, env) {
           // Shutdown handling carried forward from #124: the child may flush its final
           // report to stdout and write the ATIF export during the grace window, and
           // with no event stream the buffered stdout is the only copy — so the
-          // refreshed write re-reads both. Only the relay's own final.txt is
-          // overwritten; a create that failed against a rename or symlink endpoint
-          // keeps its original error and stays untouched.
+          // refreshed write re-reads both. final.txt is created here, once, exclusively:
+          // an occupied endpoint keeps the existing file and surfaces the collision.
           flushStreams();
-          const lateFinal = final.error === null ? persistFinal(true) : final;
-          const late = gitTouchedFiles(opts.cd);
+          const lateFinal = persistFinal();
           writeResult({
             ...abortedFields,
             sessionId: readSessionId(run.exportPath),
             finalMessage: lateFinal.text,
-            touchedFiles: late,
-            ...(lateFinal.error && lateFinal.error !== final.error ? { error: lateFinal.error } : {}),
+            touchedFiles: gitTouchedFiles(opts.cd),
+            error: lateFinal.error ? `${abortError}; ${lateFinal.error}` : abortError,
           });
           process.exit(result.exitCode);
         }, 2000);
@@ -1071,7 +1084,7 @@ function dispatchToDevin(opts, brief, run, writeResult, env) {
     // parent is down, sweep the group (no-op where taskkill already felled the tree)
     if (watchdogFired) killChild(child, "SIGKILL");
     flushStreams();
-    const final = persistFinal(false);
+    const final = persistFinal();
     // A timed-out run is never a success even if devin handles SIGTERM by exiting 0 -
     // orchestrators key off status and the relay exit code.
     const succeeded = code === 0 && !watchdogFired && final.error === null;
