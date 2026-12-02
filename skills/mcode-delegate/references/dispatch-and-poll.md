@@ -132,7 +132,7 @@ The helper blocks until MiniMax Code finishes. Back it with whatever your orches
 - **`status: mcode_unavailable` (exit 127):** the binary wasn't found. Install MiniMax Code, or pass
   `--mcode-path` / set `MCODE_CLI` when it is installed but off the relay's PATH, then re-dispatch.
 - **an `error` mentioning `version preflight` (`failed`, or `timeout` at exit 124):** the bounded
-  `mcode --version` probe exited non-zero or hung past its cap (10s, or `--timeout` when shorter), so
+  `mcode --version` probe exited non-zero or hung past its cap (60s, or `--timeout` when shorter), so
   MiniMax Code was never dispatched; only the relay's own artifacts may already exist under
   `--out-dir`. Check the install by running `mcode --version` yourself.
 - **`status: failed` at exit 2 with `execStatus: null`:** `mcode` rejected an argument before the run
