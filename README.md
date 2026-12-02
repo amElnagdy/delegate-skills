@@ -420,6 +420,7 @@ Per skill — platform, CLI version, and what the run exercised:
   `sessionId`/`finalPath`, bounded version preflight, missing binary, result parsing, and whole-process-tree
   timeout/abort cleanup. The contributor also reported a native Windows 3.0.51 edit run against the
   earlier positional-brief commit; that does not verify this exact stdin-based head on Windows.
+- `copilot-delegate` — The contributor reported that Copilot 1.0.83 could read a custom output directory after it was passed with `--add-dir` (PR #129).
 - `copilot-delegate` — Windows, `copilot` 1.0.78: `--read-only` plan-mode run completed with a clean
   tree and captured session id; `--allow-all-tools` edit run created the requested file; the headless
   auto-deny path was exercised live (denial detected from the data-wrapped event shape, run reported

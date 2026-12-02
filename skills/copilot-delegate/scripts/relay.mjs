@@ -63,7 +63,8 @@
  *   --timeout <dur>         Relay-side watchdog (default: 30m). Copilot has no
  *                           timeout flag; durations use h/m/s strings.
  *   --out-dir <dir>         Where to write run artifacts (default: a fresh dir
- *                           under the system temp dir).
+ *                           under the system temp dir). The relay passes it to
+ *                           copilot as `--add-dir` so the brief stays readable.
  *   -h, --help              Show this help.
  *
  * Result: written to <out-dir>/result.json and summarized on stdout —
@@ -404,6 +405,9 @@ function buildArgv(opts, briefPath) {
   if (opts.model) argv.push("--model", opts.model);
   if (opts.effort) argv.push("--effort", opts.effort);
 
+  // Allow Copilot to read the brief when a custom run directory is outside its default roots.
+  argv.push("--add-dir", quotePath(dirname(briefPath)));
+
   // Deliver the brief via a file, not argv: keeps it out of the host process
   // list, isn't bounded by the OS arg-length cap, and a brief that begins with
   // "-" can't be misread as a flag. prepareRunDir already wrote run.briefPath.
@@ -427,6 +431,10 @@ function prepareRunDir(opts, brief) {
   const outDir =
     opts.outDir ||
     join(tmpdir(), "delegate-relay", `${basename(opts.cd) || "repo"}-${timestamp()}`);
+  // cmd.exe can expand variables inside quoted paths passed to the npm shim.
+  if (process.platform === "win32" && /[%!"]/.test(outDir)) {
+    fail("choose an --out-dir without percent signs, exclamation marks, or double quotes on Windows");
+  }
   mkdirSync(outDir, { recursive: true });
   const run = {
     startedAt,
@@ -714,7 +722,9 @@ function dispatchToCopilot(opts, run, writeResult, onReady) {
     const mapped = code ?? (constants.signals[signal] ? 128 + constants.signals[signal] : 1);
     const exitCode = succeeded ? 0 : mapped === 0 ? 1 : mapped;
     const denialError = deniedRun
-      ? `copilot auto-denied a tool call in headless mode: ${denialMessage}. Pass --allow-all-tools to grant full tool permissions`
+      ? opts.allowAllTools
+        ? `copilot denied a tool call despite --allow-all-tools: ${denialMessage}. Check path and URL permissions, explicit deny rules, and managed policy`
+        : `copilot auto-denied a tool call in headless mode: ${denialMessage}. Pass --allow-all-tools to grant full tool permissions`
       : null;
     const result = writeResult({
       status: succeeded ? "completed" : watchdogFired ? "timeout" : "failed",
