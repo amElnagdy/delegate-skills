@@ -20,6 +20,12 @@ class FakeCli {
       Console.Error.WriteLine("fake version failure");
       return 7;
     }
+    var devinPreflightEnvFile = Environment.GetEnvironmentVariable("SMOKE_DEVIN_PREFLIGHT_ENV_FILE");
+    if (versionProbe && !String.IsNullOrEmpty(devinPreflightEnvFile)) {
+      File.WriteAllText(devinPreflightEnvFile,
+        "{\"windsurfApiKey\":" + JsonNullable(Environment.GetEnvironmentVariable("WINDSURF_API_KEY")) +
+        ",\"smokeSecretToken\":" + JsonNullable(Environment.GetEnvironmentVariable("SMOKE_SECRET_TOKEN")) + "}");
+    }
     if (versionProbe) {
       Console.WriteLine("fake-cli 0.0.0-smoke");
       return 0;
@@ -151,6 +157,12 @@ class FakeCli {
         payload.Append("}");
         File.WriteAllText(argsFile, payload.ToString());
       }
+      string captureFile = Environment.GetEnvironmentVariable("SMOKE_CAPTURE_FILE");
+      if (!String.IsNullOrEmpty(captureFile)) {
+        File.WriteAllText(captureFile,
+          "{\"windsurfApiKey\":" + JsonNullable(Environment.GetEnvironmentVariable("WINDSURF_API_KEY")) +
+          ",\"smokeSecretToken\":" + JsonNullable(Environment.GetEnvironmentVariable("SMOKE_SECRET_TOKEN")) + "}");
+      }
       if (exportPath != null && mode == "devin-success") {
         File.WriteAllText(exportPath, "{\"schema_version\":\"ATIF-v1.7\",\"session_id\":\"devin-fake-session\"}");
       }
@@ -210,5 +222,8 @@ class FakeCli {
   static string JsonString(string s) {
     if (s == null) s = "";
     return "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n") + "\"";
+  }
+  static string JsonNullable(string s) {
+    return s == null ? "null" : JsonString(s);
   }
 }

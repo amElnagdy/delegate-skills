@@ -93,6 +93,12 @@
  * agent runs inside the `devin` child rather than in a shared background daemon.
  * That is what makes the watchdog and the abort teardown able to fell the whole
  * tree — a daemon-backed run would outlive the client and orphan the agent.
+ *
+ * Child environment: the relay removes only inherited WINDSURF_API_KEY (injected
+ * by Windsurf terminals; Devin's agent prefers it over the stored `devin auth`
+ * login and fails with "failed to start ACP agent session" — behavior observed
+ * in #124). Every other entry is preserved, and the version preflight uses the
+ * same environment. Run `devin` directly if you need the injected-key path.
  */
 
 import { spawn, execFileSync, spawnSync } from "node:child_process";
@@ -376,12 +382,27 @@ function versionProbeTimeout(opts) {
   return timeoutMs === null ? VERSION_PROBE_TIMEOUT_MS : Math.min(timeoutMs, VERSION_PROBE_TIMEOUT_MS);
 }
 
-function devinEnv(opts) {
-  if (!opts.cleanEnv) return process.env;
+function cleanEnvironment(opts) {
   const keep = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TERM",
     "TMPDIR", "DEVIN_CLI", "SystemRoot", "SystemDrive", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
     "TEMP", "TMP", "PATHEXT", "COMSPEC", ...opts.keepEnv];
   return Object.fromEntries(keep.filter((key) => process.env[key] !== undefined).map((key) => [key, process.env[key]]));
+}
+
+function devinEnv(opts) {
+  const env = opts.cleanEnv ? cleanEnvironment(opts) : { ...process.env };
+  // Windsurf terminals inject WINDSURF_API_KEY, and Devin's agent prefers it over the
+  // stored `devin auth` login, rejecting it with "failed to start ACP agent session"
+  // (observed in #124). Remove only that variable — every other entry survives — for
+  // the version preflight and the dispatch alike; run `devin` by hand for the key path.
+  if (process.platform === "win32") {
+    for (const key of Object.keys(env)) {
+      if (key.toUpperCase() === "WINDSURF_API_KEY") delete env[key];
+    }
+  } else {
+    delete env.WINDSURF_API_KEY;
+  }
+  return env;
 }
 
 function devinVersion(launcher, probeTimeoutMs, env) {
@@ -727,8 +748,13 @@ function prepareRunDir(opts, brief) {
     resultPath: join(outDir, "result.json"),
   };
   const paths = [run.finalPath, run.briefPath, run.exportPath, run.resultPath];
-  if (basename(canonicalFilePath(run.resultPath)) !== basename(run.resultPath)) {
-    fail("--out-dir contains a case-aliased result.json artifact");
+  // On a case-insensitive volume a differently-cased endpoint IS the relay's file:
+  // brief.txt/final.txt would be created over it, and devin's --export would overwrite
+  // it. Reject every endpoint, not just result.json, before anything is dispatched.
+  for (const path of paths) {
+    if (basename(canonicalFilePath(path)) !== basename(path)) {
+      fail(`--out-dir contains a case-aliased ${basename(path)} artifact`);
+    }
   }
   let entries = [];
   try { entries = readdirSync(outDir); } catch { /* the writers report an unusable output directory */ }
@@ -902,13 +928,25 @@ function dispatchToDevin(opts, brief, run, writeResult, env) {
     while (stderrTail.length > 20) stderrTail.shift();
   });
 
-  const persistFinal = () => {
+  // Flush the stream decoders only at points where no further output can arrive (the
+  // child is dead and the pipes drained): StringDecoder.end() mid-stream would corrupt
+  // a multibyte character split across the flush boundary.
+  const flushStreams = () => {
+    reportBuf += stdoutDecoder.end();
+    const tail = stderrDecoder.end();
+    if (tail.trim()) stderrTail.push(tail.trimEnd());
+    while (stderrTail.length > 20) stderrTail.shift();
+  };
+
+  const persistFinal = (overwrite) => {
     const text = (reportBuf + (reportTruncated ? "\n[report truncated by relay at 1 MiB]" : "")).trim();
     if (!text) return { text: "", error: null };
     try {
       // final.txt is deliberately created only once, exclusively: this refuses a symlink
-      // or case-aliased endpoint, or one an implementer renamed a file to.
-      writeFileSync(run.finalPath, `${text}\n`, { encoding: "utf8", mode: PRIVATE_FILE_MODE, flag: "wx" });
+      // or case-aliased endpoint, or one an implementer renamed a file to. The abort
+      // grace window re-assembles the report from stdout flushed during shutdown, and
+      // that one refresh overwrites the file the relay itself created.
+      writeFileSync(run.finalPath, `${text}\n`, { encoding: "utf8", mode: PRIVATE_FILE_MODE, flag: overwrite ? "w" : "wx" });
       return { text, error: null };
     } catch (error) {
       return { text, error: `could not safely create final.txt: ${error.code || error.message}` };
@@ -950,7 +988,7 @@ function dispatchToDevin(opts, brief, run, writeResult, env) {
       clearWatchdog();
       killChild(child);
       try {
-        const final = persistFinal();
+        const final = persistFinal(false);
         const abortedFields = {
           status: "aborted",
           exitCode: 128 + (constants.signals[sig] || 15),
@@ -965,10 +1003,22 @@ function dispatchToDevin(opts, brief, run, writeResult, env) {
         printSummary(result, run.resultPath);
         setTimeout(() => {
           killChild(child, "SIGKILL");
-          // the child may flush files during the grace window; refresh the snapshot so the
-          // artifact matches the tree the orchestrator will actually find
+          // Shutdown handling carried forward from #124: the child may flush its final
+          // report to stdout and write the ATIF export during the grace window, and
+          // with no event stream the buffered stdout is the only copy — so the
+          // refreshed write re-reads both. Only the relay's own final.txt is
+          // overwritten; a create that failed against a rename or symlink endpoint
+          // keeps its original error and stays untouched.
+          flushStreams();
+          const lateFinal = final.error === null ? persistFinal(true) : final;
           const late = gitTouchedFiles(opts.cd);
-          writeResult({ ...abortedFields, touchedFiles: late });
+          writeResult({
+            ...abortedFields,
+            sessionId: readSessionId(run.exportPath),
+            finalMessage: lateFinal.text,
+            touchedFiles: late,
+            ...(lateFinal.error && lateFinal.error !== final.error ? { error: lateFinal.error } : {}),
+          });
           process.exit(result.exitCode);
         }, 2000);
       } catch (error) {
@@ -1020,7 +1070,8 @@ function dispatchToDevin(opts, brief, run, writeResult, env) {
     // a descendant that ignored SIGTERM must not outlive the timeout report: once the
     // parent is down, sweep the group (no-op where taskkill already felled the tree)
     if (watchdogFired) killChild(child, "SIGKILL");
-    const final = persistFinal();
+    flushStreams();
+    const final = persistFinal(false);
     // A timed-out run is never a success even if devin handles SIGTERM by exiting 0 -
     // orchestrators key off status and the relay exit code.
     const succeeded = code === 0 && !watchdogFired && final.error === null;

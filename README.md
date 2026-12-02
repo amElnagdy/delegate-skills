@@ -438,8 +438,10 @@ Per skill — platform, CLI version, and what the run exercised:
   Contract-tested: argv exactness (`--print --process-model in-process --respect-workspace-trust
   false`, `--prompt-file`, `--export`), permission-mode mapping, `--sandbox`/`--resume-last`/
   `--session`/`--model` argv, the read-only prompt and both tripwire verdicts, auth and quota hints,
-  usage errors, bounded version preflight, missing binary, and whole-process-tree timeout/abort
-  cleanup. Not run live: `--sandbox` (Research Preview; Linux needs `bwrap`+`socat`),
+  usage errors, bounded version preflight, missing binary, whole-process-tree timeout/abort cleanup,
+  the inherited `WINDSURF_API_KEY` strip at preflight and dispatch, the case-aliased out-dir endpoint
+  rejection (asserted on the Windows gate too), and the abort grace window capturing the
+  shutdown-flushed report and ATIF session id. Not run live: `--sandbox` (Research Preview; Linux needs `bwrap`+`socat`),
   `--session`/`--resume-last` resume (contract-tested via the fake only), and native Windows (devin
   is a native `.exe` there; contract-tested via the compiled fake).
 - `delegate-setup` — contract-tested: discover JSON shape, config validate/write/load, whole-lane

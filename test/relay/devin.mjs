@@ -25,14 +25,95 @@ function dispatch(h, name, relayArgs, env = {}) {
 }
 
 export async function runDevin(h) {
+// A differently-cased ATIF export endpoint is the relay's own file on a case-insensitive
+// volume (Windows, default macOS): devin's --export would overwrite it. The guard rejects
+// every endpoint before dispatch; on a case-sensitive volume the name is simply a distinct
+// file and the run proceeds. Runs on both platforms so the native Windows gate covers it.
+{
+  const caseProbe = join(h.scratch, "case-probe-devin");
+  writeFileSync(caseProbe, "lower\n");
+  writeFileSync(join(h.scratch, "CASE-PROBE-DEVIN"), "upper\n");
+  const caseSensitive = readFileSync(caseProbe, "utf8") === "lower\n";
+  const workDir = h.freshRepo("work-case-aliased-devin");
+  const outDir = join(h.scratch, "out-case-aliased-devin");
+  mkdirSync(outDir);
+  const exportVictim = join(outDir, "Session.Atif.Json");
+  writeFileSync(exportVictim, "user export\n");
+  const run = spawnSync(process.execPath, [
+    h.relayPath("devin"), "--brief", h.briefPath, "--cd", workDir, "--out-dir", outDir,
+  ], { env: { ...h.baseEnv, SMOKE_MODE: "devin-success" }, encoding: "utf8" });
+  if (caseSensitive) {
+    h.check("devin case-aliased export: a distinct name on a case-sensitive volume is left alone",
+      run.status === 0 && readFileSync(exportVictim, "utf8") === "user export\n");
+  } else {
+    h.check("devin case-aliased export: a differently-cased endpoint is rejected before dispatch",
+      run.status === 2 && /case-aliased/.test(run.stderr) && readFileSync(exportVictim, "utf8") === "user export\n");
+  }
+}
 if (h.WIN) {
   // devin is a native .exe on Windows (no .cmd shim), so the smoke compiles a
-  // real fake devin.exe; assert the launch resolves it and the brief arrives on
-  // --prompt-file. Detailed argv checks stay POSIX-only, same as mcode.
-  const { run, captured } = dispatch(h, "windows-shim", []);
+  // real fake devin.exe; assert the launch resolves it, the brief arrives on
+  // --prompt-file, and the inherited WINDSURF_API_KEY is stripped (with a sentinel
+  // that must survive) at the preflight and the dispatch alike.
+  const outDir = join(h.scratch, "out-windows-shim-devin");
+  const argsFile = join(h.scratch, "args-windows-shim-devin");
+  const captureFile = join(h.scratch, "capture-windows-shim-devin");
+  const preflightEnvFile = join(h.scratch, "preflight-env-windows-shim-devin");
+  const workDir = h.freshRepo("work-windows-shim-devin");
+  const run = spawnSync(process.execPath, [
+    h.relayPath("devin"), "--brief", h.briefPath, "--cd", workDir, "--out-dir", outDir,
+  ], {
+    env: {
+      ...h.baseEnv,
+      SMOKE_MODE: "devin-success",
+      SMOKE_ARGS_FILE: argsFile,
+      SMOKE_CAPTURE_FILE: captureFile,
+      SMOKE_DEVIN_PREFLIGHT_ENV_FILE: preflightEnvFile,
+      WINDSURF_API_KEY: "bogus-windsurf-key",
+      SMOKE_SECRET_TOKEN: "must-survive",
+    },
+    encoding: "utf8",
+  });
+  const captured = existsSync(argsFile) ? JSON.parse(readFileSync(argsFile, "utf8")) : { brief: "" };
   h.check("devin windows: the native fake receives the brief through --prompt-file",
     run.status === 0 && captured.brief.includes("smoke brief"));
+  const capture = existsSync(captureFile) ? JSON.parse(readFileSync(captureFile, "utf8")) : {};
+  h.check("devin windows: inherited WINDSURF_API_KEY removed at dispatch",
+    capture.windsurfApiKey === null && capture.smokeSecretToken === "must-survive");
+  const preflight = existsSync(preflightEnvFile) ? JSON.parse(readFileSync(preflightEnvFile, "utf8")) : {};
+  h.check("devin windows: preflight WINDSURF_API_KEY removed",
+    preflight.windsurfApiKey === null && preflight.smokeSecretToken === "must-survive");
   return;
+}
+// Windsurf terminals inject WINDSURF_API_KEY; the relay strips it from the environment it
+// hands devin, at the version preflight and the dispatch alike (behavior carried from #124).
+{
+  const workDir = h.freshRepo("work-env-strip-devin");
+  const outDir = join(h.scratch, "out-env-strip-devin");
+  const argsFile = join(h.scratch, "args-env-strip-devin");
+  const captureFile = join(h.scratch, "capture-env-strip-devin");
+  const preflightEnvFile = join(h.scratch, "preflight-env-strip-devin");
+  const run = spawnSync(process.execPath, [
+    h.relayPath("devin"), "--brief", h.briefPath, "--cd", workDir, "--out-dir", outDir,
+  ], {
+    env: {
+      ...h.baseEnv,
+      SMOKE_MODE: "devin-success",
+      SMOKE_ARGS_FILE: argsFile,
+      SMOKE_CAPTURE_FILE: captureFile,
+      SMOKE_DEVIN_PREFLIGHT_ENV_FILE: preflightEnvFile,
+      WINDSURF_API_KEY: "bogus-windsurf-key",
+      SMOKE_SECRET_TOKEN: "must-survive",
+    },
+    encoding: "utf8",
+  });
+  h.check("devin env strip: relay exits zero with the key set", run.status === 0);
+  const capture = existsSync(captureFile) ? JSON.parse(readFileSync(captureFile, "utf8")) : {};
+  h.check("devin env strip: inherited WINDSURF_API_KEY removed at dispatch",
+    capture.windsurfApiKey === null && capture.smokeSecretToken === "must-survive");
+  const preflight = existsSync(preflightEnvFile) ? JSON.parse(readFileSync(preflightEnvFile, "utf8")) : {};
+  h.check("devin env strip: preflight WINDSURF_API_KEY removed",
+    preflight.windsurfApiKey === null && preflight.smokeSecretToken === "must-survive");
 }
 // A reused --out-dir may only continue from a prior relay result; stale terminal
 // artifacts disappear before the current run writes its own.
@@ -303,5 +384,28 @@ for (const [mode, expectedStatus, expectedExit, timeout] of [
   const value = existsSync(join(outDir, "result.json")) ? h.result(outDir) : {};
   h.check("devin unavailable: structured result names the missing CLI",
     missing.status === 127 && value.status === "devin_unavailable" && /--devin-path/.test(missing.stderr));
+}
+// The abort grace window must capture what devin flushes while shutting down: the final
+// report on stdout and the ATIF export (shutdown handling carried forward from #124).
+{
+  const workDir = h.freshRepo("work-abort-flush-devin");
+  const outDir = join(h.scratch, "out-abort-flush-devin");
+  const pidFile = join(h.scratch, "pid-abort-flush-devin");
+  const child = h.runRelay("devin", workDir, outDir, [], {
+    SMOKE_MODE: "devin-abort-flush",
+    SMOKE_PID_FILE: pidFile,
+  });
+  h.check("devin abort flush: the fake implementer came up",
+    await h.until(() => existsSync(pidFile), 10_000));
+  child.kill("SIGTERM");
+  const exited = await new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), 15_000);
+    child.on("close", () => { clearTimeout(timer); resolve(true); });
+  });
+  const value = existsSync(join(outDir, "result.json")) ? h.result(outDir) : {};
+  h.check("devin abort flush: relay exits after the grace window", exited);
+  h.check("devin abort flush: status is aborted", value.status === "aborted");
+  h.check("devin abort flush: the shutdown-flushed report and session id reach the result",
+    value.finalMessage === "flushed during shutdown" && value.sessionId === "devin-shutdown-session");
 }
 }

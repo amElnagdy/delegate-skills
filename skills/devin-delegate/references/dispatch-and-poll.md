@@ -60,6 +60,12 @@ facilities. Its sign-in is file-backed, so a `--clean-env` run stays signed in; 
 custom-provider setup that reads a stripped variable needs it named with `--keep-env`. The same
 filtered environment is used for preflight and dispatch.
 
+One variable is removed even without `--clean-env`: inherited `WINDSURF_API_KEY`. Windsurf terminals
+inject it, and Devin's agent prefers it over the stored `devin auth` login and fails with
+"failed to start ACP agent session" — so the relay strips it (and only it) from the environment used
+for the version preflight and the dispatch alike. Run `devin` by hand if you need the injected-key
+path.
+
 ## What the helper is doing
 
 ```bash
@@ -143,7 +149,9 @@ The helper blocks until Devin finishes. Back it with whatever your orchestrator 
   half-applied change — inspect it before deciding between a longer `--timeout`, a smaller brief,
   or a resume.
 - **`status: aborted`:** the relay itself was killed (its parent's timeout, a stopped task, a closed
-  terminal) and forwarded the kill to `devin`. The result is written before the relay exits; inspect the
+  terminal) and forwarded the kill to `devin`. The result is written before the relay exits; the
+  shutdown grace window then refreshes it, so the final report and the ATIF session id that devin
+  flushed while dying still reach the result, alongside the re-sampled `touchedFiles`. Inspect the
   working tree before re-dispatching. On native Windows a hard kill of the relay is uncatchable (Node
   supports no `SIGTERM` handler there), so this status may never get written — a relay process that is
   gone without a `result.json` is an aborted run; inspect the working tree directly.
