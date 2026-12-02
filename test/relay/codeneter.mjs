@@ -45,37 +45,32 @@ const cleanEnv = homeEnv(homeWith(h, "portable", null));
 const wholeEvents = (bytes) => bytes.toString("utf8").trimEnd().split("\n").every((line) => {
   try { JSON.parse(line); return true; } catch { return false; }
 });
-// events.jsonl is the CLI's stdout byte for byte. A huge final report puts both its
-// assistant message and the result event over the relay's line limit; the verdict is
-// still read from the `ok` that opens the result line.
-for (const [shape, expected] of [
-  ["ok", { exit: 0, status: "completed", error: null }],
-  ["failed", { exit: 1, status: "failed", error: "codeneter reported a failure, but its result event is over the relay's 1048576-character event limit" }],
-  ["unordered", { exit: 1, status: "failed", error: "cannot confirm the outcome" }],
-]) {
+// events.jsonl is the CLI's stdout byte for byte, and a result event over the line limit
+// never counts as success: the relay never read it, so it cannot know it arrived whole.
+// after-narration and truncated are the two review regressions: an earlier short message
+// must not stand in for the unread report, and a cut-off result must not pass on exit 0.
+for (const shape of ["ok", "failed", "unordered", "after-narration", "truncated"]) {
   const copy = join(h.scratch, `stdout-oversized-${shape}-codeneter`);
   const { run, outDir, value } = dispatch(h, `oversized-${shape}`, [], {
     ...cleanEnv, SMOKE_MODE: "codeneter-oversized-result", SMOKE_RESULT_SHAPE: shape, SMOKE_STDOUT_COPY: copy,
   });
   const logged = readFileSync(join(outDir, "events.jsonl"));
   h.check(`codeneter oversized result (${shape}): events.jsonl is the CLI's stdout byte for byte`,
-    logged.equals(readFileSync(copy)) && wholeEvents(logged));
-  h.check(`codeneter oversized result (${shape}): reported as over the size limit, never as missing`,
-    run.status === expected.exit &&
-    value.status === expected.status &&
-    value.exitCode === expected.exit &&
+    logged.equals(readFileSync(copy)) && wholeEvents(logged) === (shape !== "truncated"));
+  const narrated = shape === "after-narration" || shape === "truncated";
+  h.check(`codeneter oversized result (${shape}): outcome is unconfirmed`,
+    run.status === 1 &&
+    value.status === "failed" &&
+    value.exitCode === 1 &&
     value.resultEvent === "over_limit" &&
-    value.oversizedEvents === 2 &&
-    (expected.error === null ? value.error === undefined : value.error?.includes(expected.error)) &&
-    !String(value.error ?? "").includes("without a result event") &&
+    value.oversizedEvents === (narrated ? 1 : 2) &&
+    /outcome unconfirmed.*1048576-character limit.*intact in events\.jsonl/.test(value.error) &&
     value.sessionId === "session-1790000000000-fake01");
   // The unread report is never replaced by an older message.
   h.check(`codeneter oversized result (${shape}): no earlier message stands in for the report`,
-    value.finalMessage === "" && value.finalPath === null);
-  if (shape === "ok") {
-    h.check("codeneter oversized result (ok): the summary points to events.jsonl for the report",
-      /reported success, but its result event is over the relay's 1048576-character limit/.test(run.stdout));
-  }
+    value.finalMessage === "" && value.finalPath === null && !existsSync(join(outDir, "final.txt")));
+  h.check(`codeneter oversized result (${shape}): the summary points to events.jsonl for the report`,
+    run.stdout.includes(`check the last line of ${value.eventsPath} for the report`));
 }
 // Only the oversized line is skipped: the result event after it still parses.
 {

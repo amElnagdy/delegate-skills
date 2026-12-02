@@ -65,9 +65,8 @@
  *   events.jsonl is codeneter's stdout byte for byte. An event line longer than
  *   1,048,576 characters is kept there but not parsed: resultEvent says whether
  *   the closing result event was parsed, over that limit, or missing, and
- *   oversizedEvents counts the lines skipped. An over-limit result event still
- *   decides the outcome through the `ok` that opens its line; its report is then
- *   left unread in events.jsonl.
+ *   oversizedEvents counts the lines skipped. An over-limit result event cannot
+ *   confirm the outcome. Its bytes stay in events.jsonl, and finalMessage is empty.
  *
  * Exit codes: a pre-run usage error (bad/missing args, empty brief, a brief
  * starting with "/", autoApprove on without --auto) exits 2 before any run and
@@ -570,12 +569,8 @@ function noteOversizedEvent(prefix, state) {
   // as the run's final report.
   if (type === "assistant_message") state.lastText = null;
   if (type === "result") {
+    state.result = null;
     state.resultOversized = true;
-    // Every result event the CLI writes puts `ok` right after `type`, so the verdict
-    // is readable even when the report after it is not. Any other opening leaves the
-    // outcome unknown.
-    const ok = /^\s*\{"type":"result","ok":(true|false)[,}]/.exec(prefix)?.[1];
-    state.oversizedResultOk = ok === undefined ? null : ok === "true";
   }
 }
 
@@ -785,7 +780,6 @@ function dispatchToCodeneter(opts, brief, run, writeResult) {
     tools: { started: 0, failed: 0, refused: 0 },
     oversizedEvents: 0,
     resultOversized: false,
-    oversizedResultOk: null,
     lineBuf: "",
     skippingLine: false,
     pending: [],
@@ -815,6 +809,7 @@ function dispatchToCodeneter(opts, brief, run, writeResult) {
   // The relay writes final.txt itself from the event stream, preferring the result
   // event's response and falling back to the last assistant message.
   const persistFinal = () => {
+    if (state.resultOversized && !state.result) return { text: "", error: null };
     const text = (state.result?.response || state.lastText || "").trim();
     if (!text) return { text: "", error: null };
     try {
@@ -940,11 +935,10 @@ function dispatchToCodeneter(opts, brief, run, writeResult) {
     state.lineBuf = "";
     flushEvents(run, state);
     const final = persistFinal();
-    // A result event that says ok is the only proof of a finished task: a missing
-    // event means the stream was cut or the CLI rejected its arguments. An event over
-    // the size limit still proves it through the `ok` at the start of its line.
-    const verdict = state.result ? state.result.ok === true : state.resultOversized ? state.oversizedResultOk : null;
-    const cliOk = code === 0 && verdict === true;
+    // A parsed result event that says ok is the only proof of a finished task: a missing
+    // event means the stream was cut or the CLI rejected its arguments, and one over the
+    // size limit was never read, so nothing shows it arrived complete.
+    const cliOk = code === 0 && state.result?.ok === true;
     const succeeded = cliOk && !watchdogFired && final.error === null;
     const mapped = code ?? (constants.signals[signal] ? 128 + constants.signals[signal] : 1);
     const touched = gitTouchedFiles(opts.cd);
@@ -954,17 +948,10 @@ function dispatchToCodeneter(opts, brief, run, writeResult) {
     const skipped = state.oversizedEvents > 0
       ? `; ${state.oversizedEvents} event line${state.oversizedEvents === 1 ? " was" : "s were"} over the relay's ${MAX_BUFFERED_CHARS}-character limit and not parsed`
       : "";
-    const overLimit = `its result event is over the relay's ${MAX_BUFFERED_CHARS}-character event limit, so the relay did not read`;
     const cliError = !state.result
-      ? !state.resultOversized
-        ? `codeneter exited ${code ?? signal} without a result event${skipped}`
-        : verdict === null
-          ? `codeneter's result event is over the relay's ${MAX_BUFFERED_CHARS}-character event limit, so the relay did not parse it and cannot confirm the outcome (codeneter exited ${code ?? signal}); the event is intact in events.jsonl`
-          : verdict === false
-            ? `codeneter reported a failure, but ${overLimit} why; the event is intact in events.jsonl`
-            : code !== 0
-              ? `codeneter reported success but exited ${code ?? signal}`
-              : null
+      ? state.resultOversized
+        ? `outcome unconfirmed: the result event is over the relay's ${MAX_BUFFERED_CHARS}-character limit; the event is intact in events.jsonl`
+        : `codeneter exited ${code ?? signal} without a result event${skipped}`
       : state.result.ok !== true
         ? state.result.error
           ? `codeneter reported a failure: ${state.result.error}`
@@ -1051,8 +1038,8 @@ function printSummary(result, resultPath) {
   if (result.resolvedModel) lines.push(`model: ${result.resolvedModel}${result.resolvedMode ? `  ·  mode: ${result.resolvedMode}` : ""}`);
   const tools = result.tools ?? { started: 0, failed: 0, refused: 0 };
   if (tools.started > 0) lines.push(`tools: ${tools.started} started, ${tools.failed} failed`);
-  if (result.resultEvent === "over_limit" && result.status === "completed") {
-    lines.push(`note: codeneter reported success, but its result event is over the relay's ${MAX_BUFFERED_CHARS}-character limit, so its final report was not read; read the last line of ${result.eventsPath}`);
+  if (result.resultEvent === "over_limit") {
+    lines.push(`note: the final report was not parsed; check the last line of ${result.eventsPath} for the report`);
   }
   if (result.oversizedEvents > 0) {
     lines.push(`note: ${result.oversizedEvents} event line${result.oversizedEvents === 1 ? " was" : "s were"} over the relay's ${MAX_BUFFERED_CHARS}-character limit and not parsed, so the counts above may be low; events.jsonl has ${result.oversizedEvents === 1 ? "it" : "them"} intact`);

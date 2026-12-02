@@ -509,13 +509,14 @@ if (["omp-success", "omp-error"].includes(process.env.SMOKE_MODE)) {
       emit({ type: "tool_result", toolCallId: "t3", tool: "read_file", ok: true, result: oversized });
     }
     const huge = mode === "codeneter-oversized-result";
-    // The real CLI sends the final reply as an assistant message just before the result
-    // event repeats it, so a huge report makes both lines oversized.
-    emit({ type: "assistant_message", text: huge ? oversized : "fake codeneter streamed report" });
     if (huge) {
-      // SMOKE_RESULT_SHAPE: ok (the CLI's own key order), failed, or unordered (an
-      // opening the relay cannot read a verdict from).
+      // SMOKE_RESULT_SHAPE: ok, failed, unordered (keys out of the CLI's order),
+      // after-narration (a short message, then the oversized result), or truncated
+      // (that result missing its last 20 characters, exit 0). The real CLI sends a huge
+      // final reply as an equally huge assistant message first; the narrated shapes don't.
       const shape = process.env.SMOKE_RESULT_SHAPE || "ok";
+      const narrated = shape === "after-narration" || shape === "truncated";
+      emit({ type: "assistant_message", text: narrated ? "Still reviewing." : oversized });
       if (shape === "failed") {
         emit({ type: "result", ok: false, error: oversized, sessionId });
         finish(1);
@@ -523,11 +524,14 @@ if (["omp-success", "omp-error"].includes(process.env.SMOKE_MODE)) {
         emit({ type: "result", sessionId, ok: true, response: oversized });
         finish(0);
       } else {
-        emit({ type: "result", ok: true, response: oversized, model: "anthropic/fake-model", sessionId });
+        const result = { type: "result", ok: true, response: oversized, model: "anthropic/fake-model", sessionId };
+        if (shape === "truncated") out.push(`${JSON.stringify(result).slice(0, -20)}\n`);
+        else emit(result);
         finish(0);
       }
       return;
     }
+    emit({ type: "assistant_message", text: "fake codeneter streamed report" });
     if (mode === "codeneter-no-result") {
       finish(0);
       return;

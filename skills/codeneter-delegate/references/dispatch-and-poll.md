@@ -78,9 +78,8 @@ inherited unchanged, so the CLI's own sign-in works as it does at your terminal.
 - `limit` — the usage-limit payload when the run stopped at one (`title`, `message`); otherwise `null`
 - `resultEvent` — whether the CLI's closing `result` event was `parsed`, `over_limit` (it arrived, but
   its line is longer than the relay's 1,048,576-character limit), or `missing` (the stream ended
-  without one); `null` when CodeNeter was never dispatched. An `over_limit` event still decides the
-  outcome: the CLI writes `ok` first, so the relay reads the verdict from the start of the line and
-  leaves the report in `events.jsonl`
+  without one); `null` when CodeNeter was never dispatched. An `over_limit` event cannot confirm the
+  outcome because the relay did not parse it
 - `oversizedEvents` — event lines over that limit. The relay skips them without parsing, so `tools`
   counts can be low when this is above zero; `events.jsonl` still has them whole
 - `tools` — `started`, `failed`, and `refused` counts from the event stream. `refused` counts actions
@@ -88,8 +87,8 @@ inherited unchanged, so the CLI's own sign-in works as it does at your terminal.
   `--auto`, the implementer could not run what the brief asked for
 - `finalMessage` — CodeNeter's own final report (the `<structured_output_contract>` you asked for),
   from the `result` event's `response`, or the last assistant message when that is empty; written to
-  `finalPath` only when non-empty. Empty when the report was too long to read (`resultEvent:
-  "over_limit"`): an earlier message never stands in for it
+  `finalPath` only when non-empty. When `resultEvent` is `over_limit`, `finalMessage` is empty and no
+  `final.txt` is created, even if an earlier assistant message was parsed
 - `touchedFiles` — `git status --porcelain` lines in the workspace: your review starting point. `null`
   (not `[]`) when git can't report — `git` missing, or a non-repo workspace; `[]` means git ran and the
   tree is clean
@@ -105,7 +104,7 @@ inherited unchanged, so the CLI's own sign-in works as it does at your terminal.
 - `error` — present on a launch failure, on `timeout` and `aborted` runs, and whenever the CLI did not
   report an ok result
 
-`status: "completed"` requires exit 0 **and** a `result` event with `ok: true`. The helper also prints
+`status: "completed"` requires exit 0 **and** a parsed `result` event with `ok: true`. The helper also prints
 a summary to stdout and exits with that exit code, so a wrapping script can branch on success/failure
 directly.
 
@@ -136,11 +135,10 @@ The helper blocks until CodeNeter finishes. Back it with whatever your orchestra
 - **`status: failed` with `codeneter reported a failure` in the `error`:** the CLI's own result event
   said the run failed and why — for example `Session not found`, a session that `belongs to` another
   folder (resume it with the `--cd` it was saved under), or a provider error.
-- **`resultEvent: "over_limit"`:** the final report was too long for the relay to hold (over
-  1,048,576 characters on one line). With `status: completed`, the CLI said `ok` and exited 0, but
-  `finalMessage` is empty: read the report from the last line of `eventsPath`, which holds it intact.
-  With `status: failed`, the CLI reported a failure (or the line's start could not be read); the
-  `error` says which; read the CLI's reason from that same last line.
+- **`resultEvent: "over_limit"`:** the `result` line exceeded 1,048,576 characters. The relay cannot
+  confirm the outcome, so it reports `failed` even if the CLI exited 0. Check the last line of
+  `events.jsonl` at `eventsPath` for the report. It contains exactly what the CLI wrote, even if
+  the JSON was cut short.
 - **`status: failed` with `without a result event` in the `error`:** the stream ended without the
   closing event, so nothing proves the task finished — the CLI crashed, was killed from outside, or
   rejected its command line. `stderrTail` usually names the cause; read `eventsPath` and the diff
