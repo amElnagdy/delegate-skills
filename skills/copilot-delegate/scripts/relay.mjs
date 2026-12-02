@@ -405,9 +405,7 @@ function buildArgv(opts, briefPath) {
   if (opts.model) argv.push("--model", opts.model);
   if (opts.effort) argv.push("--effort", opts.effort);
 
-  // Copilot only reads files under its cwd, the system temp dir, and --add-dir
-  // paths. A custom --out-dir elsewhere left the @brief unreadable and the run
-  // did nothing (verified on copilot 1.0.83), so always grant the run dir.
+  // Allow Copilot to read the brief when a custom run directory is outside its default roots.
   argv.push("--add-dir", quotePath(dirname(briefPath)));
 
   // Deliver the brief via a file, not argv: keeps it out of the host process
@@ -721,7 +719,7 @@ function dispatchToCopilot(opts, run, writeResult, onReady) {
     const exitCode = succeeded ? 0 : mapped === 0 ? 1 : mapped;
     const denialError = deniedRun
       ? opts.allowAllTools
-        ? `copilot denied a tool call despite --allow-all-tools: ${denialMessage}. This is a path or URL permission, not a tool one - copilot only reads the working directory, the system temp dir, and --add-dir paths`
+        ? `copilot denied a tool call despite --allow-all-tools: ${denialMessage}. Check path and URL permissions, explicit deny rules, and managed policy`
         : `copilot auto-denied a tool call in headless mode: ${denialMessage}. Pass --allow-all-tools to grant full tool permissions`
       : null;
     const result = writeResult({

@@ -114,7 +114,7 @@ for (const scenario of [
     h.result(outDir).error?.includes("auto-denied") &&
     h.result(outDir).error?.includes("--allow-all-tools"));
 }
-// A denial despite --allow-all-tools is a path/URL permission: the error must not
+// A denial despite --allow-all-tools can have several causes. The error must not
 // tell the caller to pass the flag they already passed.
 {
   const outDir = join(h.scratch, "out-denied-allow-all-copilot");
@@ -131,11 +131,11 @@ for (const scenario of [
     encoding: "utf8",
   });
   const value = existsSync(join(outDir, "result.json")) ? h.result(outDir) : {};
-  h.check("copilot denied with --allow-all-tools: failed with a path-permission error, no flag hint",
+  h.check("copilot denied with --allow-all-tools: failed with a permission-policy hint, no flag hint",
     run.status !== 0 &&
     value.status === "failed" &&
     value.error?.includes("despite --allow-all-tools") &&
-    value.error?.includes("--add-dir") &&
+    value.error?.includes("managed policy") &&
     !value.error?.includes("Pass --allow-all-tools"));
 }
 // --read-only and --allow-all-tools conflict → exit 2
