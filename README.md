@@ -91,6 +91,7 @@ Skip setup when you want one implementer or one-off dials. Pick the skill for a 
 | [`copilot-delegate`](skills/copilot-delegate/SKILL.md) | [GitHub Copilot CLI](https://docs.github.com/copilot/how-tos/copilot-cli) (`copilot`) | `--allow-all-tools` opt-in; headless auto-deny otherwise | `--read-only` (`--mode plan`) | `--resume-last`, `--session <id>` |
 | [`warp-delegate`](skills/warp-delegate/SKILL.md) | [Warp Agent CLI](https://docs.warp.dev/cli/) (`oz`) | full local tools — no sandbox, no permission modes [^none] | — [^none] | `--conversation <id>` |
 | [`zcode-delegate`](skills/zcode-delegate/SKILL.md) | [Z.AI ZCode](https://zcode.z.ai) (`zcode`) [^zcode] | `--mode yolo` | `--read-only` (`plan` mode) | `--resume-last`, `--session <id>` |
+| [`devin-delegate`](skills/devin-delegate/SKILL.md) | [Devin](https://devin.ai) (`devin`) [^devin] | `--permission-mode smart`; `dangerous` opt-in; no sandbox by default [^devin] | `--read-only` (`normal` + tripwire) [^devin] | `--resume-last`, `--session <id>` |
 
 [^commandcode]: Command Code's headless mode has two states and nothing between them: a `-p` run
 withholds the write, edit, and shell tools, and `--yolo` (alias `--dangerously-skip-permissions`)
@@ -133,6 +134,17 @@ they block every write tool and exit 0 having changed nothing, and the relay rej
 than report that as success. ZCode offers `--disallowed-tools` but no `--allowed-tools`, so
 capability can be subtracted, never enumerated. Where `zcode login` fails with `OAuth response is
 not valid JSON`, the key comes from `ZCODE_API_KEY` / `ANTHROPIC_API_KEY` / `ZAI_API_KEY` instead.
+
+[^devin]: Devin's `--permission-mode` is `normal` (alias `auto`), `accept-edits`, `smart`, or
+`dangerous` (aliases `yolo`, `bypass`); the Research Preview `--sandbox` flag selects `autonomous`.
+In non-interactive `--print` mode a tool call that would prompt is rejected instead, so `normal` is
+an effective read-only posture at the tool boundary — but the user's own config `allow` rules
+(`Write(...)`, `Exec(...)`) still pre-approve, so the relay's `--read-only` pairs `normal` with a
+read-only instruction in the brief and a Git-visible `readOnlyViolation` tripwire. The default
+`smart` mode auto-approves workspace edits and clearly-safe shell commands while refusing installs,
+mutating `git`, `rm`, and `sudo`. There is no OS sandbox unless `--sandbox` is passed (Linux needs
+`bwrap`+`socat`). The relay pins `--process-model in-process` so its watchdog can fell the whole
+tree rather than orphan the agent in a background daemon.
 
 Each skill name links to its `SKILL.md`, which owns that implementer's prerequisites, flags, and
 caveats. Building one for another CLI? [Claim it first](../../issues?q=is%3Aissue+label%3Aimplementer),
@@ -436,6 +448,22 @@ Per skill — platform, CLI version, and what the run exercised:
   verified too: an `--effort` the model does not offer (mcode exit 2, no `exec.completed`) and an
   unavailable `--model` (exit 4, `execStatus: failed`) both report `status: failed` with the cause.
   Windows `mcode.cmd` shim launch is contract-tested only.
+- `devin-delegate` — Linux (WSL2), `devin` 3000.14.30821 and 3000.15.14: **live edit run verified** on
+  both (re-run after the CLI auto-updated). A relay dispatch
+  against a throwaway git repository created the briefed file (`touchedFiles` reported it,
+  `status: "completed"`, exit 0, a `sessionId` parsed from the ATIF `--export`), with `HEAD`
+  untouched. A `--read-only` dispatch ordered to write a file was refused by `--permission-mode
+  normal` ("this session is read-only") and returned `readOnlyViolation: false` with no file created.
+  Contract-tested: argv exactness (`--print --process-model in-process --respect-workspace-trust
+  false`, `--prompt-file`, `--export`), permission-mode mapping, `--sandbox`/`--resume-last`/
+  `--session`/`--model` argv, the read-only prompt and both tripwire verdicts, auth and quota hints,
+  usage errors, bounded version preflight, missing binary, whole-process-tree timeout/abort cleanup,
+  the inherited `WINDSURF_API_KEY` strip at preflight and dispatch, the case-aliased out-dir endpoint
+  rejection (asserted on the Windows gate too), and the abort grace window capturing the
+  shutdown-flushed report and ATIF session id without truncating a pre-existing `final.txt` (the
+  late-only-report collision regression). Not run live: `--sandbox` (Research Preview; Linux needs `bwrap`+`socat`),
+  `--session`/`--resume-last` resume (contract-tested via the fake only), and native Windows (devin
+  is a native `.exe` there; contract-tested via the compiled fake).
 - `delegate-setup` — contract-tested: discover JSON shape, config validate/write/load, whole-lane
   project overlay, global write without creating `.delegate/`, and `--lane` resolve / wrong-skill /
   flag-override against relays; plus per-orchestrator `agents` fleets — validation, `--agent` /
@@ -446,7 +474,7 @@ Per skill — platform, CLI version, and what the run exercised:
 
 Not yet verified: native Windows launches for a directly spawned `claude.exe` (the npm `claude.cmd`
 shim path has a run above), exact-head `cline`, `grok`, `kimi`, `muse`,
-`pi`, `qoder`, `vibe`, and `omp` (`codex`/`opencode`/`grok`/`commandcode`/`mcode` have contract-tested `.cmd` shim handling;
+`pi`, `qoder`, `vibe`, `omp`, and `devin` (`codex`/`opencode`/`grok`/`commandcode`/`mcode` have contract-tested `.cmd` shim handling;
 Cursor serializes a pre-joined, quoted command; Qoder and Vibe target their documented native executables).
 Claude's own shell sandbox is unsupported on native Windows regardless of launch mechanics, upstream
 Vibe officially targets UNIX, and Muse's upstream launcher is UNIX-only. A native Linux `cursor-agent` run is unverified. The full delegate →

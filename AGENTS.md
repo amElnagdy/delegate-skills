@@ -2,14 +2,14 @@
 
 This repo is a [Skills CLI](https://github.com/vercel-labs/skills) package of **delegation skills** —
 skills that let an orchestrating agent drive a separate CLI coding agent as an implementer, then review
-and land the result. Nineteen implementer skills ship today: `claude-delegate` (Claude Code),
+and land the result. Twenty implementer skills ship today: `claude-delegate` (Claude Code),
 `cline-delegate` (Cline CLI), `codex-delegate` (OpenAI Codex), `opencode-delegate` (OpenCode),
 `agy-delegate` (Google Antigravity), `grok-delegate` (Grok Build), `kimi-delegate` (Kimi Code),
 `muse-delegate` (Muse Code),
 `qoder-delegate` (Qoder CLI), `vibe-delegate` (Mistral Vibe), `cursor-delegate` (Cursor Agent CLI),
 `pi-delegate` (Pi CLI), `omp-delegate` (Oh My Pi), `aider-delegate` (Aider), `copilot-delegate` (GitHub Copilot CLI),
-`warp-delegate` (Warp Agent CLI), `zcode-delegate` (Z.AI ZCode), `commandcode-delegate` (Command Code), and
-`mcode-delegate` (MiniMax Code); siblings like
+`warp-delegate` (Warp Agent CLI), `zcode-delegate` (Z.AI ZCode), `commandcode-delegate` (Command Code),
+`mcode-delegate` (MiniMax Code), and `devin-delegate` (Devin CLI); siblings like
 `gemini-delegate` can be added
 later without renaming the repo. One **utility** skill
 ships alongside them: `delegate-setup` (configure fleet lanes — setup only, never dispatches).
@@ -51,6 +51,7 @@ jargon. Use these terms; don't invent synonyms.
 | `--message-file`, `--yes-always`, `--suggest-shell-commands`, `--auto-commits`/`--dirty-commits`, `--dry-run`, `--edit-format`, `--architect`, `--file`/`--read`, `chat history` | Aider's own terms — use verbatim when discussing `aider` | Aider has no sandbox, no permission modes, and no session ids; don't imply any. `--file`/`--read` scope the chat context — never call them a boundary |
 | `session`, `-p`/`--prompt`, `--output-format json` (JSONL), `tools`, `--allow-all-tools`, `mode plan`, `--resume`/`--continue`, `--model`, `--effort`, `copilot login` / env tokens, `sandbox` (experimental, MXC) | GitHub Copilot CLI's own terms — use verbatim when discussing `copilot` | don't paraphrase them |
 | `exec`, `--input -`, `--output-format stream-json`, `--permission` (`smart`/`full`/`off`), `session` / `--session`, `--model` (`provider/model#variant`), `--effort`, `--append-system-prompt-file`, `exec.completed` | MiniMax Code's own terms — use verbatim when discussing `mcode` | never say `mcode exec` has a sandbox or a read-only/plan mode: the relay's `--read-only` is a prompt plus the tripwire, and `smart` already approves writes and deletes headlessly. `ask` is TUI/ACP-only |
+| `--print` (`-p`), `--prompt-file`, `--export` (ATIF), `--permission-mode` (`normal`/`auto`/`accept-edits`/`smart`/`dangerous`/`yolo`/`bypass`), `--sandbox` (Research Preview), `--process-model` (`daemon`/`in-process`), `--respect-workspace-trust`, `--continue` (`-c`), `--resume` (`-r`), `session` / `session_id`, `permission mode`, `autonomous` | Devin CLI's own terms — use verbatim when discussing `devin` | don't call `--sandbox` a permission mode (it selects `autonomous`), and don't imply `normal` is a hard read-only guarantee — it is a tool boundary a config `allow` rule can pre-approve past, hence the tripwire |
 | `mode` (`build`/`edit`/`plan`/`yolo`), `session` (`sess_…`), `goal` (`--target`), `--attach`, `app-server`, `plugins`, `skills` | ZCode's own terms — use verbatim when discussing `zcode` | don't call `mode` a sandbox or a permission mode; never present `build`/`edit` as usable headlessly |
 
 Banned on sight: coined umbrella terms in user-facing surfaces (README headings, `skills.sh.json`
@@ -60,7 +61,7 @@ version a run was made against is what makes the claim checkable; and claims tha
 ("verified" without a run → hedge or cut). Every
 CLI flag, field, and command in the docs must match the installed implementer CLI (`claude` /
 `cline` / `codex` / `opencode` / `agy` / `grok` / `kimi` / `muse` / `qodercli` / `vibe` / `cursor-agent` / `pi` /
-`aider` / `copilot` / `oz` / `omp` / `zcode` / `cmd` / `mcode`) and the skill's `relay.mjs`.
+`aider` / `copilot` / `oz` / `omp` / `zcode` / `cmd` / `mcode` / `devin`) and the skill's `relay.mjs`.
 
 ## Conventions
 
@@ -101,7 +102,7 @@ CLI flag, field, and command in the docs must match the installed implementer CL
   (`--input -`), uses the child process cwd, and quotes its one path value (the read-only prompt file). The other launches quote spaceable
   args, and all value flags are token-validated.
   The `claude` and `cursor-agent` launches serialize a pre-joined
-  command string through the shell on win32 for the same shim reason; `agy`, `kimi`, current
+  command string through the shell on win32 for the same shim reason; `agy`, `kimi`, `devin`, current
   `qodercli`, `vibe`, `aider`, `oz`, and `omp` installs use native binaries (pip puts a real `aider.exe` in
   Scripts, so that launch needs no `shell:true`). `muse` is a bash launcher that execs a native
   binary (upstream's launcher is Darwin/Linux only) and is still registered in the Windows contract

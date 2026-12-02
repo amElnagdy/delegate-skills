@@ -109,14 +109,21 @@ async function runScenario(h, skill, scenario) {
     } : {}),
   });
   const outcome = await waitFor(child);
-  // mcode writes final.txt itself exactly as commandcode does, so it shares those overrides.
-  const finalWriter = skill === "commandcode" || skill === "mcode";
-  const expectedExit = finalWriter && scenario.commandcodeExit !== undefined
-    ? scenario.commandcodeExit
-    : 0;
-  const expectedResult = finalWriter && scenario.commandcodeResult !== undefined
-    ? scenario.commandcodeResult
-    : true;
+  // mcode and devin write final.txt themselves exactly as commandcode does, so they share
+  // those overrides. devin's prepareRunDir additionally rejects every colliding endpoint
+  // before dispatch, so on a case-insensitive volume it exits 2 with no result where the
+  // other two surface the collision later as exit 1.
+  const finalWriter = skill === "commandcode" || skill === "mcode" || skill === "devin";
+  const expectedExit = skill === "devin" && scenario.devinExit !== undefined
+    ? scenario.devinExit
+    : finalWriter && scenario.commandcodeExit !== undefined
+      ? scenario.commandcodeExit
+      : 0;
+  const expectedResult = skill === "devin" && scenario.devinResult !== undefined
+    ? scenario.devinResult
+    : finalWriter && scenario.commandcodeResult !== undefined
+      ? scenario.commandcodeResult
+      : true;
   h.check(`${skill} ${scenario.name}: relay close wait did not time out`, outcome.exited);
   h.check(`${skill} ${scenario.name}: relay exits ${expectedExit}`, outcome.exitCode === expectedExit);
   h.check(`${skill} ${scenario.name}: result.json ${expectedResult ? "exists" : "is not created"}`,
@@ -164,8 +171,8 @@ export async function runReadOnlyTripwire(h) {
     ...(invalidUtf8Filenames ? [{ name: "invalid-utf8-filename", invalidUtf8: true, expected: null }] : []),
     { name: "new-file-in-untracked-directory", untrackedDirectory: true, expected: true },
     { name: "relay-artifacts", artifactsInside: true, expected: false },
-    { name: "case-aliased-relay-artifact", artifactsInside: true, caseAliasedArtifact: true, expected: false, ...(!caseSensitiveFilenames ? { commandcodeExit: 1 } : {}) },
-    { name: "case-renamed-relay-artifact", artifactsInside: true, caseRenamedArtifact: true, expected: false, ...(!caseSensitiveFilenames ? { commandcodeExit: 1 } : {}) },
+    { name: "case-aliased-relay-artifact", artifactsInside: true, caseAliasedArtifact: true, expected: false, ...(!caseSensitiveFilenames ? { commandcodeExit: 1, devinExit: 2, devinResult: false } : {}) },
+    { name: "case-renamed-relay-artifact", artifactsInside: true, caseRenamedArtifact: true, expected: false, ...(!caseSensitiveFilenames ? { commandcodeExit: 1, devinExit: 2, devinResult: false } : {}) },
     ...(caseSensitiveFilenames ? [{
       name: "case-distinct-user-write",
       artifactsInside: true,
@@ -178,7 +185,7 @@ export async function runReadOnlyTripwire(h) {
     ...(!h.WIN ? [{ name: "raw-symlink-target-write", rawSymlinkTarget: true, expected: true }] : []),
     ...(!h.WIN ? [{ name: "artifact-symlink-target-write", artifactsInside: true, artifactSymlink: true, expected: true, commandcodeExit: 2, commandcodeResult: false }] : []),
   ];
-  const tripwireSkills = ["claude", "grok", ...(!h.WIN ? ["commandcode", "mcode"] : [])];
+  const tripwireSkills = ["claude", "grok", ...(!h.WIN ? ["commandcode", "mcode", "devin"] : [])];
   if (h.WIN) console.log("  skip  commandcode and mcode tripwire scenarios: Git-visible tripwire coverage is POSIX-only");
   for (const skill of tripwireSkills) {
     for (const scenario of scenarios) await runScenario(h, skill, scenario);

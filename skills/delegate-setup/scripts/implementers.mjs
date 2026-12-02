@@ -429,6 +429,25 @@ export const IMPLEMENTERS = Object.freeze([
     winShell: false,
 
   },
+  {
+    key: "devin",
+    skill: "devin-delegate",
+    // The official installer puts devin in ~/.local/bin, which only a login shell reliably
+    // adds to PATH; DEVIN_CLI names it explicitly, the same override the relay honours.
+    binary: "devin",
+    versionArgs: ["--version"],
+    authProbe: { args: ["auth", "status"], successPattern: /logged in/i, failPattern: /not logged in/i },
+    // `devin models list --format json` emits a JSON array, which none of the shared list
+    // formats parse; models stay unknown rather than guessed.
+    modelProbe: null,
+    // Sessions live in a sqlite database (~/.local/share/devin/sessions.db); counting them
+    // would mean opening conversation content, so usage stays unknown.
+    usageProbe: null,
+    // --sandbox is a Research Preview per-dispatch flag, not a fleet dial; permissionMode is
+    // Devin's own --permission-mode; readOnly maps to --permission-mode normal plus a tripwire.
+    supports: ["model", "permissionMode", "timeout", "readOnly"],
+    winShell: false,
+  },
 ]);
 
 /** Prototype-free map so names like "toString" cannot pass as implementers. */
@@ -461,6 +480,13 @@ export const QODER_PERMISSION = Object.freeze([
  * the same reason, so a lane must not be able to select one either.
  */
 export const ZCODE_MODE = Object.freeze(["plan", "yolo"]);
+/**
+ * Devin's --permission-mode, carried as the `permissionMode` dial. `auto` is an
+ * alias of `normal`; `yolo`/`bypass` are aliases of `dangerous`. `autonomous` is
+ * selected by the `--sandbox` flag (a per-dispatch choice, not a lane dial), so
+ * it is not listed here. Keep in lockstep with devin-delegate's PERMISSION_MODES.
+ */
+export const DEVIN_PERMISSION = Object.freeze(["normal", "auto", "accept-edits", "smart", "dangerous", "yolo", "bypass"]);
 /** Positive h/m/s duration, same shape relays accept. */
 export const TIMEOUT_RE = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/;
 
