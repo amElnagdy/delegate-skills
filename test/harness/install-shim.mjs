@@ -38,6 +38,7 @@ export function installShim(h) {
         copyFileSync(join(shimDir, "kimi.exe"), join(shimDir, "oz.exe"));
         copyFileSync(join(shimDir, "kimi.exe"), join(shimDir, "omp.exe"));
         copyFileSync(join(shimDir, "kimi.exe"), join(shimDir, "muse.exe"));
+        copyFileSync(join(shimDir, "kimi.exe"), join(shimDir, "devin.exe"));
       } else {
         console.error(`${compiled.stdout ?? ""}${compiled.stderr ?? ""}`);
       }

@@ -596,6 +596,38 @@ if (["omp-success", "omp-error"].includes(process.env.SMOKE_MODE)) {
     }));
   }
   process.exit(0);
+} else if (["devin-success", "devin-error", "devin-auth-fail", "devin-quota"].includes(process.env.SMOKE_MODE)) {
+  const argValue = (flag) => {
+    const index = args.indexOf(flag);
+    return index === -1 ? null : args[index + 1];
+  };
+  const briefPath = argValue("--prompt-file");
+  const brief = briefPath ? fs.readFileSync(briefPath, "utf8") : "";
+  if (process.env.SMOKE_ARGS_FILE) {
+    fs.writeFileSync(process.env.SMOKE_ARGS_FILE, JSON.stringify({ args, brief, cwd: process.cwd() }));
+  }
+  const exportPath = argValue("--export");
+  if (exportPath && process.env.SMOKE_MODE === "devin-success") {
+    fs.writeFileSync(exportPath, JSON.stringify({ schema_version: "ATIF-v1.7", session_id: "devin-fake-session" }));
+  }
+  const mode = process.env.SMOKE_MODE;
+  if (mode === "devin-success") {
+    if (process.env.SMOKE_WRITE_FILE) fs.writeFileSync(process.env.SMOKE_WRITE_FILE, "written by fake devin\n");
+    console.log("fake devin completed");
+    process.exit(0);
+  }
+  if (mode === "devin-auth-fail") {
+    console.error("not logged in. run `devin auth login` and try again");
+    process.exit(1);
+  }
+  if (mode === "devin-quota") {
+    console.error("error: rate limit exceeded (429) — quota exhausted");
+    process.exit(1);
+  }
+  if (mode === "devin-error") {
+    console.error("error: the model returned an error");
+    process.exit(1);
+  }
 } else {
   process.stdin.resume();
   const grandProgram = process.env.SMOKE_GRAND_IGNORES_SIGTERM

@@ -109,8 +109,8 @@ async function runScenario(h, skill, scenario) {
     } : {}),
   });
   const outcome = await waitFor(child);
-  // mcode writes final.txt itself exactly as commandcode does, so it shares those overrides.
-  const finalWriter = skill === "commandcode" || skill === "mcode";
+  // mcode and devin write final.txt themselves exactly as commandcode does, so they share those overrides.
+  const finalWriter = skill === "commandcode" || skill === "mcode" || skill === "devin";
   const expectedExit = finalWriter && scenario.commandcodeExit !== undefined
     ? scenario.commandcodeExit
     : 0;
@@ -178,7 +178,7 @@ export async function runReadOnlyTripwire(h) {
     ...(!h.WIN ? [{ name: "raw-symlink-target-write", rawSymlinkTarget: true, expected: true }] : []),
     ...(!h.WIN ? [{ name: "artifact-symlink-target-write", artifactsInside: true, artifactSymlink: true, expected: true, commandcodeExit: 2, commandcodeResult: false }] : []),
   ];
-  const tripwireSkills = ["claude", "grok", ...(!h.WIN ? ["commandcode", "mcode"] : [])];
+  const tripwireSkills = ["claude", "grok", ...(!h.WIN ? ["commandcode", "mcode", "devin"] : [])];
   if (h.WIN) console.log("  skip  commandcode and mcode tripwire scenarios: Git-visible tripwire coverage is POSIX-only");
   for (const skill of tripwireSkills) {
     for (const scenario of scenarios) await runScenario(h, skill, scenario);
