@@ -1002,8 +1002,8 @@ function dispatchToDevin(opts, brief, run, writeResult, env) {
       try {
         // Publish the aborted result immediately, but defer final.txt: the grace window
         // below is the only place it is created, exactly once and exclusively. Until
-        // then finalPath stays null, so result.json never claims a file the relay did
-        // not create.
+        // then finalPath stays null, so result.json does not advertise the path before
+        // the relay creates the report.
         const abortedFields = {
           status: "aborted",
           exitCode: 128 + (constants.signals[sig] || 15),

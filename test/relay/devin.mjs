@@ -428,6 +428,9 @@ for (const [mode, expectedStatus, expectedExit, timeout] of [
   child.kill("SIGTERM");
   h.check("devin abort collision: the initial aborted result is published during the grace window",
     await h.until(() => existsSync(join(outDir, "result.json")), 1_500));
+  const initial = existsSync(join(outDir, "result.json")) ? h.result(outDir) : {};
+  h.check("devin abort collision: the initial result is aborted without a final report",
+    initial.status === "aborted" && initial.finalPath === null && initial.finalMessage === "");
   const exited = await new Promise((resolve) => {
     const timer = setTimeout(() => resolve(false), 15_000);
     child.on("close", () => { clearTimeout(timer); resolve(true); });
@@ -436,8 +439,9 @@ for (const [mode, expectedStatus, expectedExit, timeout] of [
   h.check("devin abort collision: the foreign final.txt is preserved byte-for-byte",
     readFileSync(finalPath, "utf8") === foreign);
   const value = existsSync(join(outDir, "result.json")) ? h.result(outDir) : {};
-  h.check("devin abort collision: the late report still reaches result.json",
-    value.status === "aborted" && value.finalMessage === "flushed during shutdown");
+  h.check("devin abort collision: the late report and session id still reach result.json",
+    value.status === "aborted" && value.finalMessage === "flushed during shutdown" &&
+      value.sessionId === "devin-shutdown-session");
   h.check("devin abort collision: finalPath is null and the collision is surfaced",
     value.finalPath === null && /could not safely create final\.txt: EEXIST/.test(value.error ?? ""));
 }
