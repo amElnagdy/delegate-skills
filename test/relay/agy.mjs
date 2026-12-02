@@ -3,6 +3,10 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { delimiter, dirname, join } from "node:path";
 
 export async function runAgy(h) {
+  const readOnlySettings = JSON.stringify({ permissions: { deny: [
+    ...[..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"].filter((letter) => existsSync(`${letter}:\\`)).map((letter) => `write_file(${letter}:\\)`),
+    "command(regex:.*)",
+  ] } });
   const readArgs = (path) => !existsSync(path)
     ? []
     : h.WIN
@@ -95,7 +99,8 @@ export async function runAgy(h) {
     h.check(`agy agent mode ${name}: ${wantsAuto ? "requests Auto via --settings" : "passes no agent-mode settings"}`,
       args.length > 0 &&
       !args.includes("--mode") &&
-      (wantsAuto ? h.pair(args, "--settings", JSON.stringify({ agentMode: "auto" })) : !args.includes("--settings")));
+      (wantsAuto ? h.pair(args, "--settings", JSON.stringify({ agentMode: "auto" }))
+        : h.WIN && name === "read-only" ? h.pair(args, "--settings", readOnlySettings) : !args.includes("--settings")));
   }
 
   const silent = run("silent-noop", "agy-silent-noop");
@@ -157,6 +162,15 @@ export async function runAgy(h) {
     abandonedReadOnly.value.error === undefined &&
     JSON.stringify(abandonedReadOnly.value.touchedFiles) === "[]");
 
+  const rejectedDeny = run("read-only-rejected-deny", "agy-invalid-deny", null, undefined, ["--read-only"]);
+  h.check("agy read-only: rejected deny rules fail on Windows; other platforms are unchanged",
+    rejectedDeny.result.status === (h.WIN ? 1 : 0) &&
+    rejectedDeny.value.status === (h.WIN ? "failed" : "completed") &&
+    rejectedDeny.value.exitCode === (h.WIN ? 1 : 0) &&
+    rejectedDeny.value.finalMessage === "fake agy analysis completed" &&
+    rejectedDeny.value.readOnlyViolation === false &&
+    rejectedDeny.value.error === (h.WIN ? "agy rejected the read-only deny rules; the read-only guard was not applied" : undefined));
+
   const silentReadOnly = run("silent-read-only-noop", "agy-silent-noop", null, undefined, ["--read-only"]);
   h.check("agy read-only silent no-op: no final message cannot report completed",
     silentReadOnly.result.status === 1 &&
@@ -200,16 +214,15 @@ export async function runAgy(h) {
     });
     const value = existsSync(join(workDir, "result.json")) ? h.result(workDir) : {};
     const args = readArgs(argsFile);
-    // read-only is the sandbox plus auto-approve inside it, NOT `--mode plan`:
-    // plan mode auto-denies the first tool needing a permission prompt, which
-    // headless --print cannot answer, so the run returned nothing at all.
-    // Assert both flags reach agy and that plan mode is gone.
+    // read-only keeps sandboxed auto-approval, NOT `--mode plan`, which auto-denies
+    // headless tools. Windows additionally denies file writes and all commands.
     h.check(`agy read-only ${name}: effort and sandboxed auto-approve reach agy and result metadata`,
       result.status === 0 &&
       h.pair(args, "--effort", "high") &&
       args.includes("--sandbox") &&
       args.includes("--dangerously-skip-permissions") &&
       !args.includes("--mode") &&
+      (h.WIN ? h.pair(args, "--settings", readOnlySettings) : !args.includes("--settings")) &&
       value.effort === "high" &&
       value.readOnly === true);
     h.check(`agy read-only ${name}: relay artifacts are excluded from the verdict (got ${String(value.readOnlyViolation)})`,
