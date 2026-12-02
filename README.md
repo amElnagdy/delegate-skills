@@ -275,8 +275,10 @@ Per skill — platform, CLI version, and what the run exercised:
   landed under `auto`. `--mode auto` was measured falling back to the default mode, and `--mode
   accept-edits` landed nothing when the brief started with a shell command. macOS, `agy` 1.5.11, nothing
   saved: one write run (a shell `ls`, then a new file) landed with `agentMode` `auto`, and a
-  `--read-only` run completed with no touched files. The `--settings` launch is not smoke-tested on
-  Windows.
+  `--read-only` run completed with no touched files. Windows 11, native, `agy` 1.5.22: one write run
+  (a new file, then `node --version`) landed with `agentMode` `auto`; one `--read-only` run read a file
+  while the session deny rules refused `write_file`, an edit, and two terminal commands that write
+  files, completing with no touched files and `readOnlyViolation` false.
 - `claude-delegate` — macOS, `claude` 2.1.220: write run under `acceptEdits`; plan mode refusing an
   edit, with the Git tripwire true on a violation and false on a clean run;
   `--session`/`--resume-last` resume; `claude_unavailable`/127 and usage errors exiting 2 without a

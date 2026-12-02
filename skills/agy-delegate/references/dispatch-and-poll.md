@@ -38,7 +38,7 @@ Options:
 | `--resume-last` | Continue the most recent Antigravity conversation; send only the delta brief. |
 | `--conversation <id>` | Continue a specific Antigravity conversation; send only the delta brief. |
 | `--sandbox` | Enable Antigravity's terminal sandbox for the run. |
-| `--read-only` | Request headless review with `--sandbox --dangerously-skip-permissions`. The terminal sandbox covers shell commands. Direct file tools can modify the working tree. Inspect `readOnlyViolation` after dispatch. |
+| `--read-only` | Request headless review with `--sandbox --dangerously-skip-permissions`. On Windows, session-only deny rules make agy refuse file writes and all terminal commands (even `git`). Other platforms are unchanged: direct file tools can write, so they rely on `readOnlyViolation`, which remains the backstop everywhere. |
 | `--dangerously-skip-permissions` | Pass Antigravity's permission-bypass flag; mutually exclusive with `--read-only`. Never use this unless the human explicitly accepts it. |
 | `--print-timeout <duration>` | Timeout agy itself applies to print mode (default: `30m`). |
 | `--timeout <dur>` | Relay-side watchdog (e.g. `30m`); overrides the default of `--print-timeout` plus a 60s grace. On expiry the agy process tree is killed and `result.json` gets `status: "timeout"`. Set it explicitly when agy may hang past its own print timeout. Malformed, zero, and out-of-range durations are rejected; the maximum is `596h31m23s`. |
@@ -74,7 +74,7 @@ touched-files report shows only Antigravity's edits and nothing of the helper's 
   `sandbox`, `readOnly`, `dangerouslySkipPermissions`, `resumed` (true for a `--resume-last` or `--conversation`
   run), `startedAt`, `finishedAt`
 - `stderrTail` - last ~20 stderr lines; present on every run that did not complete (`failed`, `timeout`, `stalled`, `aborted`), except a launch failure, which reports `failed` with no `stderrTail`; also present when `finalMessage` is empty so diagnostics are not discarded
-- `error` - present on a launch failure, `timeout`, `stalled`, `aborted`, headless permission denial, silent no-op, or abandoned background tasks without edits
+- `error` - present on a launch failure, `timeout`, `stalled`, `aborted`, rejected Windows read-only deny rules, headless permission denial, silent no-op, or abandoned background tasks without edits
 
 The helper also prints a summary to stdout and normally exits with Antigravity's exit code. It forces
 exit 1 when Antigravity exits 0 after a detected headless permission denial or with neither a final
@@ -145,7 +145,14 @@ agy --continue --settings '{"agentMode":"auto"}' --print-timeout 30m --print=<de
 agy --conversation <id> --settings '{"agentMode":"auto"}' --print-timeout 30m --print=<delta brief>
 ```
 
-`--read-only` and `--dangerously-skip-permissions` runs pass no `--settings`.
+`--read-only` never requests `agentMode`. On Windows it adds session-only `--settings` with
+`permissions.deny`: one `write_file(<drive-root>)` rule for every existing drive from A–Z, plus
+`command(regex:.*)`. These deny rules override auto-approval and allow rules: agy refuses file writes
+(including edits) and all terminal commands, so a read-only reviewer cannot run commands such as `git`.
+If `agy.log` reports `ignoring invalid deny entry` for these rules, the relay reports `failed` with an
+error saying agy rejected the read-only deny rules. `readOnlyViolation` remains the backstop.
+Other platforms are unchanged: `--read-only` passes no `--settings` and relies on `readOnlyViolation`
+to detect file-tool writes after the run. `--dangerously-skip-permissions` alone passes no `--settings`.
 
 `agy --print` requires the prompt as a flag argument, so keep briefs focused. The relay still accepts
 stdin or `--brief <file>` for your convenience; it reads the text first, then passes it to `agy` as
