@@ -5,6 +5,83 @@ import { join } from "node:path";
 export async function runOpencode(h) {
   const workDir = h.freshRepo("work-opencode");
 
+  // Agent and session values reach cmd.exe on Windows. Reject unsafe tokens before
+  // even the version probe, not just before dispatch or result.json publication.
+  for (const [flag, prefix] of [["--agent", "build"], ["--session", "ses_123"]]) {
+    for (const [name, value] of [
+      ["empty", ""],
+      ["option-like", "--help"],
+      ["space", `${prefix} extra`],
+      ["ampersand", `${prefix}&echo smoke`],
+      ["pipe", `${prefix}|echo smoke`],
+      ["output redirection", `${prefix}>smoke`],
+      ["input redirection", `${prefix}<smoke`],
+      ["caret", `${prefix}^smoke`],
+      ["double quote", `${prefix}\"smoke`],
+      ["single quote", `${prefix}'smoke`],
+      ["percent expansion", `${prefix}%SMOKE_MODE%`],
+      ["delayed expansion", `${prefix}!SMOKE_MODE!`],
+      ["parentheses", `${prefix}(smoke)`],
+      ["newline", `${prefix}\nsmoke`],
+      ["trailing newline", `${prefix}\n`],
+      ["carriage return", `${prefix}\rsmoke`],
+      ["tab", `${prefix}\tsmoke`],
+    ]) {
+      const slug = `${flag.slice(2)}-${name.replaceAll(" ", "-")}`;
+      const outDir = join(h.scratch, `out-opencode-invalid-${slug}`);
+      const argsFile = join(h.scratch, `args-opencode-invalid-${slug}`);
+      const probeFile = join(h.scratch, `probe-opencode-invalid-${slug}`);
+      const run = spawnSync(process.execPath, [
+        h.relayPath("opencode"),
+        "--brief", h.briefPath,
+        "--cd", workDir,
+        "--out-dir", outDir,
+        "--model", "fake/model",
+        flag, value,
+      ], {
+        env: {
+          ...h.baseEnv,
+          SMOKE_MODE: "opencode-success",
+          SMOKE_ARGS_FILE: argsFile,
+          SMOKE_PREFLIGHT_PID_FILE: probeFile,
+        },
+        encoding: "utf8",
+      });
+      h.check(`opencode ${flag} (${name}): usage error names the flag`,
+        run.status === 2 && run.stderr.includes(`${flag} contains unsupported characters`));
+      h.check(`opencode ${flag} (${name}): no preflight, dispatch, or artifacts`,
+        !existsSync(probeFile) && !existsSync(argsFile) && !existsSync(outDir));
+    }
+  }
+
+  // Keep custom agents and session resume working, including the session tokens
+  // emitted by the fake CLI and used by the fleet read-only lane fixture.
+  for (const session of ["ses_AbC123", "ses_review", "ses_smoke_opencode"]) {
+    const outDir = join(h.scratch, `out-opencode-session-${session}`);
+    const argsFile = join(h.scratch, `args-opencode-session-${session}`);
+    const run = spawnSync(process.execPath, [
+      h.relayPath("opencode"),
+      "--brief", h.briefPath,
+      "--cd", workDir,
+      "--out-dir", outDir,
+      "--agent", "reviewer.v2-custom_1",
+      "--session", session,
+    ], {
+      env: { ...h.baseEnv, SMOKE_MODE: "opencode-success", SMOKE_ARGS_FILE: argsFile },
+      encoding: "utf8",
+    });
+    const capture = existsSync(argsFile) ? JSON.parse(readFileSync(argsFile, "utf8")) : {};
+    h.check(`opencode session ${session}: custom agent and session forwarded verbatim`,
+      run.status === 0 &&
+      JSON.stringify(capture.args) === JSON.stringify([
+        "run", "--format", "json", "--session", session,
+        "--agent", "reviewer.v2-custom_1", "--auto",
+      ]) &&
+      existsSync(join(outDir, "result.json")) &&
+      h.result(outDir).agent === "reviewer.v2-custom_1" &&
+      h.result(outDir).resumed === true);
+  }
+
   // Model + variant on opencode 2.x: 2.x replaced the --variant flag with a
   // provider/model#variant model value (2.0.11's run --help), so the relay joins the dials.
   const variantOutDir = join(h.scratch, "out-opencode-model-variant");
@@ -204,6 +281,31 @@ export async function runOpencode(h) {
     h.pair(joinedCapture.args, "--model", "fake/model#high") &&
     !joinedCapture.args.includes("--variant"));
 
+  // Catalog ids carrying '@' (Workers AI @cf/, Vertex @default) or '~' (OpenRouter ~latest)
+  // are forwarded verbatim.
+  for (const [shape, model] of [
+    ["Workers AI @cf/", "cloudflare-workers-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast"],
+    ["Vertex @default", "google-vertex-anthropic/claude-opus-4-8@default"],
+    ["OpenRouter ~latest", "openrouter/~anthropic/claude-sonnet-latest"],
+  ]) {
+    const slug = shape.replace(/\W+/g, "-");
+    const catalogOutDir = join(h.scratch, `out-opencode-catalog-model-${slug}`);
+    const catalogArgsFile = join(h.scratch, `args-opencode-catalog-model-${slug}`);
+    const catalogRun = spawnSync(process.execPath, [
+      h.relayPath("opencode"),
+      "--brief", h.briefPath,
+      "--cd", workDir,
+      "--out-dir", catalogOutDir,
+      "--model", model,
+    ], {
+      env: { ...h.baseEnv, SMOKE_MODE: "opencode-success", SMOKE_ARGS_FILE: catalogArgsFile },
+      encoding: "utf8",
+    });
+    const catalogCapture = existsSync(catalogArgsFile) ? JSON.parse(readFileSync(catalogArgsFile, "utf8")) : {};
+    h.check(`opencode catalog model id (${shape}): forwarded verbatim`,
+      catalogRun.status === 0 && h.pair(catalogCapture.args, "--model", model));
+  }
+
   // A model that already carries a variant plus an explicit --variant is ambiguous.
   const conflict = spawnSync(process.execPath, [
     h.relayPath("opencode"),
@@ -214,4 +316,55 @@ export async function runOpencode(h) {
   ], { env: h.baseEnv, encoding: "utf8" });
   h.check("opencode joined model plus --variant is a usage error",
     conflict.status === 2 && /already carries a variant/.test(conflict.stderr));
+
+  // opencode 2.x dropped --pure from `run`; the relay rejects it before dispatching.
+  const pure2ArgsFile = join(h.scratch, "args-opencode-v2-pure");
+  const pure2 = spawnSync(process.execPath, [
+    h.relayPath("opencode"),
+    "--brief", h.briefPath,
+    "--cd", workDir,
+    "--out-dir", join(h.scratch, "out-opencode-v2-pure"),
+    "--model", "fake/model",
+    "--pure",
+  ], {
+    env: {
+      ...h.baseEnv,
+      SMOKE_MODE: "opencode-success",
+      SMOKE_ARGS_FILE: pure2ArgsFile,
+      SMOKE_VERSION: "opencode v2.0.21",
+    },
+    encoding: "utf8",
+  });
+  h.check("opencode 2.x --pure is a usage error",
+    pure2.status === 2 && /--pure/.test(pure2.stderr));
+  h.check("opencode 2.x --pure: the CLI is never dispatched", !existsSync(pure2ArgsFile));
+
+  // 1.x still accepts --pure and forwards it.
+  const pure1OutDir = join(h.scratch, "out-opencode-v1-pure");
+  const pure1ArgsFile = join(h.scratch, "args-opencode-v1-pure");
+  const pure1 = spawnSync(process.execPath, [
+    h.relayPath("opencode"),
+    "--brief", h.briefPath,
+    "--cd", workDir,
+    "--out-dir", pure1OutDir,
+    "--model", "fake/model",
+    "--pure",
+  ], {
+    env: {
+      ...h.baseEnv,
+      SMOKE_MODE: "opencode-success",
+      SMOKE_ARGS_FILE: pure1ArgsFile,
+      SMOKE_VERSION: "1.18.30",
+    },
+    encoding: "utf8",
+  });
+  const pure1Capture = existsSync(pure1ArgsFile) ? JSON.parse(readFileSync(pure1ArgsFile, "utf8")) : {};
+  h.check("opencode 1.x --pure: forwarded to the CLI",
+    pure1.status === 0 &&
+    JSON.stringify(pure1Capture.args) === JSON.stringify([
+      "run", "--format", "json", "--pure",
+      "--agent", "build",
+      "--model", "fake/model",
+      "--auto",
+    ]));
 }

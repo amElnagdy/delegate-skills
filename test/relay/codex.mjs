@@ -14,6 +14,214 @@ h.check("codex effort: forwarded as a config override",
   effortRun.status === 0 && effortArgs.includes("-c") && effortArgs[effortArgs.indexOf("-c") + 1] === "model_reasoning_effort=low");
 h.check("codex effort: recorded in result.json",
   existsSync(join(effortOutDir, "result.json")) && h.result(effortOutDir).effort === "low");
+// ---- codex --network-access opens the workspace-write sandbox to the network ----
+const NETWORK_OVERRIDE = "sandbox_workspace_write.network_access=true";
+const configOverrides = (args) => args.flatMap((arg, i) => (arg === "-c" ? [args[i + 1]] : []));
+const captureNetwork = (name, flags) => {
+  const outDir = join(h.scratch, `out-network-${name}-codex`);
+  const argsFile = join(h.scratch, `args-network-${name}-codex`);
+  const run = spawnSync(process.execPath,
+    [h.relayPath("codex"), "--brief", h.briefPath, "--cd", h.freshRepo(`work-network-${name}-codex`), "--out-dir", outDir, ...flags],
+    { env: { ...h.baseEnv, SMOKE_MODE: "capture", SMOKE_ARGS_FILE: argsFile }, encoding: "utf8" });
+  const args = existsSync(argsFile) ? JSON.parse(readFileSync(argsFile, "utf8")) : [];
+  const result = existsSync(join(outDir, "result.json")) ? h.result(outDir) : null;
+  return { status: run.status, args, result };
+};
+const networkFresh = captureNetwork("fresh", ["--network-access"]);
+h.check("codex network-access: forwarded as the workspace-write network override",
+  networkFresh.status === 0 && configOverrides(networkFresh.args).includes(NETWORK_OVERRIDE));
+h.check("codex network-access: the fresh run keeps the workspace-write sandbox",
+  h.pair(networkFresh.args, "-s", "workspace-write"));
+h.check("codex network-access: recorded in result.json", networkFresh.result?.networkAccess === true);
+h.check("codex network-access: omitted, no network override is sent and false is recorded",
+  effortRun.status === 0 && effortArgs.length > 0
+    && !configOverrides(effortArgs).some((override) => override.startsWith("sandbox_workspace_write.network_access"))
+    && h.result(effortOutDir).networkAccess === false);
+const networkFullAccess = captureNetwork("full-access", ["--network-access", "--sandbox", "danger-full-access"]);
+h.check("codex network-access: accepted with danger-full-access",
+  networkFullAccess.status === 0 && h.pair(networkFullAccess.args, "-s", "danger-full-access")
+    && configOverrides(networkFullAccess.args).includes(NETWORK_OVERRIDE));
+// Codex keeps every -c that follows `resume` and drops any placed before it, so the
+// override must land after `resume`, beside the effort override, or the resumed turn runs offline.
+const networkSession = captureNetwork("session", ["--session", "thread-abc", "--sandbox", "workspace-write", "--network-access", "--effort", "low"]);
+h.check("codex network-access: re-applied after resume on --session",
+  networkSession.status === 0 && networkSession.args.slice(0, 5).join(" ") === "exec -s workspace-write resume thread-abc"
+    && configOverrides(networkSession.args.slice(5)).includes(NETWORK_OVERRIDE)
+    && configOverrides(networkSession.args.slice(5)).includes("model_reasoning_effort=low"));
+h.check("codex network-access: recorded on a resumed run", networkSession.result?.networkAccess === true);
+const networkResumeLast = captureNetwork("resume-last", ["--resume-last", "--sandbox", "workspace-write", "--network-access"]);
+const resumeLastAt = networkResumeLast.args.indexOf("resume");
+h.check("codex network-access: re-applied after resume on --resume-last with an explicit sandbox",
+  networkResumeLast.status === 0 && resumeLastAt > 0
+    && networkResumeLast.args.slice(0, resumeLastAt).join(" ") === "exec -s workspace-write"
+    && networkResumeLast.args[resumeLastAt + 1] === "--last"
+    && networkResumeLast.result?.networkAccess === true
+    && configOverrides(networkResumeLast.args.slice(resumeLastAt)).includes(NETWORK_OVERRIDE));
+// An unqualified resume runs under Codex's configured sandbox, which may be read-only and
+// would drop the override silently; the relay needs the sandbox named to record it truthfully.
+for (const [name, flags] of [
+  ["--session and no --sandbox", ["--session", "thread-abc"]],
+  ["--resume-last and no --sandbox", ["--resume-last"]],
+]) {
+  const outDir = join(h.scratch, `out-network-${name.replaceAll(/[ -]+/g, "-")}-codex`);
+  const run = spawnSync(process.execPath,
+    [h.relayPath("codex"), "--brief", h.briefPath, "--out-dir", outDir, "--network-access", ...flags],
+    { env: h.baseEnv, encoding: "utf8" });
+  h.check(`codex network-access: rejected on ${name} before artifacts`,
+    run.status === 2 && /--network-access/.test(run.stderr) && /--sandbox/.test(run.stderr)
+      && !/unknown option/.test(run.stderr) && !existsSync(outDir));
+}
+for (const [name, flags] of [
+  ["--read-only", ["--read-only"]],
+  ["--sandbox read-only", ["--sandbox", "read-only"]],
+]) {
+  const outDir = join(h.scratch, `out-network-${name.replaceAll(/[ -]+/g, "-")}-codex`);
+  const run = spawnSync(process.execPath,
+    [h.relayPath("codex"), "--brief", h.briefPath, "--out-dir", outDir, "--network-access", ...flags],
+    { env: h.baseEnv, encoding: "utf8" });
+  h.check(`codex network-access: rejected with ${name} before artifacts`,
+    run.status === 2 && /--network-access/.test(run.stderr) && /read-only/.test(run.stderr)
+      && !/unknown option/.test(run.stderr) && !existsSync(outDir));
+}
+// ---- codex --web-search selects Codex's web_search mode per run ----
+const captureWebSearch = (name, flags) => {
+  const outDir = join(h.scratch, `out-web-search-${name}-codex`);
+  const argsFile = join(h.scratch, `args-web-search-${name}-codex`);
+  const run = spawnSync(process.execPath,
+    [h.relayPath("codex"), "--brief", h.briefPath, "--cd", h.freshRepo(`work-web-search-${name}-codex`), "--out-dir", outDir, ...flags],
+    { env: { ...h.baseEnv, SMOKE_MODE: "capture", SMOKE_ARGS_FILE: argsFile }, encoding: "utf8" });
+  const args = existsSync(argsFile) ? JSON.parse(readFileSync(argsFile, "utf8")) : [];
+  const result = existsSync(join(outDir, "result.json")) ? h.result(outDir) : null;
+  return { status: run.status, args, result };
+};
+const webSearchOverrides = (args) => configOverrides(args).filter((override) => override.startsWith("web_search"));
+// Codex owns the mode list, so a mode it adds later must pass through as untouched as today's four.
+for (const mode of ["disabled", "cached", "indexed", "live", "future-mode"]) {
+  const run = captureWebSearch(`mode-${mode}`, ["--web-search", mode]);
+  h.check(`codex web-search: ${mode} is forwarded as the only web_search override and recorded`,
+    run.status === 0 && JSON.stringify(webSearchOverrides(run.args)) === JSON.stringify([`web_search=${mode}`])
+      && run.result?.webSearch === mode);
+}
+h.check("codex web-search: omitted, no web_search override is sent and null is recorded",
+  effortRun.status === 0 && effortArgs.length > 0
+    && webSearchOverrides(effortArgs).length === 0 && h.result(effortOutDir).webSearch === null);
+const webSearchSessionOmitted = captureWebSearch("session-omitted", ["--session", "thread-abc"]);
+h.check("codex web-search: omitted on resume, no web_search override is sent and null is recorded",
+  webSearchSessionOmitted.status === 0 && webSearchSessionOmitted.args.length > 0
+    && webSearchOverrides(webSearchSessionOmitted.args).length === 0 && webSearchSessionOmitted.result?.webSearch === null);
+// Web search is a hosted tool, separate from the sandbox's network, so every sandbox accepts it.
+const webSearchReadOnly = captureWebSearch("read-only", ["--read-only", "--web-search", "live"]);
+h.check("codex web-search: accepted under --read-only",
+  webSearchReadOnly.status === 0 && h.pair(webSearchReadOnly.args, "-s", "read-only")
+    && configOverrides(webSearchReadOnly.args).includes("web_search=live"));
+const webSearchFullAccess = captureWebSearch("full-access", ["--sandbox", "danger-full-access", "--web-search", "disabled"]);
+h.check("codex web-search: accepted with danger-full-access",
+  webSearchFullAccess.status === 0 && h.pair(webSearchFullAccess.args, "-s", "danger-full-access")
+    && configOverrides(webSearchFullAccess.args).includes("web_search=disabled"));
+// Codex keeps every -c that follows `resume` and drops any placed before it.
+const webSearchSession = captureWebSearch("session", ["--session", "thread-abc", "--web-search", "live", "--effort", "low"]);
+h.check("codex web-search: re-applied after resume on --session",
+  webSearchSession.status === 0 && webSearchSession.args.slice(0, 3).join(" ") === "exec resume thread-abc"
+    && configOverrides(webSearchSession.args.slice(3)).includes("web_search=live")
+    && configOverrides(webSearchSession.args.slice(3)).includes("model_reasoning_effort=low"));
+h.check("codex web-search: recorded on a resumed run", webSearchSession.result?.webSearch === "live");
+const webSearchResumeLast = captureWebSearch("resume-last", ["--resume-last", "--web-search", "cached"]);
+const webSearchResumeAt = webSearchResumeLast.args.indexOf("resume");
+h.check("codex web-search: re-applied after resume on --resume-last",
+  webSearchResumeLast.status === 0 && webSearchResumeAt > 0 && webSearchResumeLast.args[webSearchResumeAt + 1] === "--last"
+    && configOverrides(webSearchResumeLast.args.slice(webSearchResumeAt)).includes("web_search=cached"));
+for (const [name, value] of [
+  ["an empty value", ""],
+  ["an option-like value", "--read-only"],
+  ["a value with a space", "live now"],
+  ["a shell-unsafe value", "live&whoami"],
+]) {
+  const outDir = join(h.scratch, `out-web-search-${name.replaceAll(" ", "-")}-codex`);
+  const run = spawnSync(process.execPath,
+    [h.relayPath("codex"), "--brief", h.briefPath, "--out-dir", outDir, "--web-search", value],
+    { env: h.baseEnv, encoding: "utf8" });
+  h.check(`codex web-search: ${name} is rejected before artifacts`,
+    run.status === 2 && /--web-search/.test(run.stderr) && !/unknown option/.test(run.stderr) && !existsSync(outDir));
+}
+// ---- codex --subagent-model / --subagent-effort set the defaults for spawned subagents ----
+const subagentOverrides = (args) => configOverrides(args).filter((override) => override.startsWith("agents."));
+const captureSubagent = (name, flags) => {
+  const outDir = join(h.scratch, `out-subagent-${name}-codex`);
+  const argsFile = join(h.scratch, `args-subagent-${name}-codex`);
+  const run = spawnSync(process.execPath,
+    [h.relayPath("codex"), "--brief", h.briefPath, "--cd", h.freshRepo(`work-subagent-${name}-codex`), "--out-dir", outDir, ...flags],
+    { env: { ...h.baseEnv, SMOKE_MODE: "capture", SMOKE_ARGS_FILE: argsFile }, encoding: "utf8" });
+  const args = existsSync(argsFile) ? JSON.parse(readFileSync(argsFile, "utf8")) : [];
+  const result = existsSync(join(outDir, "result.json")) ? h.result(outDir) : null;
+  return { status: run.status, args, result };
+};
+const subagentBoth = captureSubagent("both", ["--subagent-model", "openai/gpt-x.1", "--subagent-effort", "medium"]);
+h.check("codex subagent: model and effort are forwarded as the only agents.* overrides",
+  subagentBoth.status === 0 && JSON.stringify(subagentOverrides(subagentBoth.args)) === JSON.stringify([
+    "agents.default_subagent_model=openai/gpt-x.1", "agents.default_subagent_reasoning_effort=medium"]));
+h.check("codex subagent: model and effort are recorded in result.json",
+  subagentBoth.result?.subagentModel === "openai/gpt-x.1" && subagentBoth.result?.subagentEffort === "medium");
+const subagentModelOnly = captureSubagent("model-only", ["--subagent-model", "gpt-x"]);
+h.check("codex subagent: --subagent-model alone sends only the model override",
+  subagentModelOnly.status === 0
+    && JSON.stringify(subagentOverrides(subagentModelOnly.args)) === JSON.stringify(["agents.default_subagent_model=gpt-x"])
+    && subagentModelOnly.result?.subagentModel === "gpt-x" && subagentModelOnly.result?.subagentEffort === null);
+const subagentEffortOnly = captureSubagent("effort-only", ["--subagent-effort", "future-level"]);
+h.check("codex subagent: --subagent-effort alone sends only the effort override",
+  subagentEffortOnly.status === 0
+    && JSON.stringify(subagentOverrides(subagentEffortOnly.args)) === JSON.stringify(["agents.default_subagent_reasoning_effort=future-level"])
+    && subagentEffortOnly.result?.subagentEffort === "future-level" && subagentEffortOnly.result?.subagentModel === null);
+h.check("codex subagent: omitted, no agents.* override is sent and null is recorded",
+  effortRun.status === 0 && effortArgs.length > 0 && subagentOverrides(effortArgs).length === 0
+    && h.result(effortOutDir).subagentModel === null && h.result(effortOutDir).subagentEffort === null);
+// Subagents inherit the run's sandbox, so the dials carry no sandbox restriction of their own.
+for (const sandbox of ["read-only", "danger-full-access"]) {
+  const run = captureSubagent(`sandbox-${sandbox}`,
+    ["--sandbox", sandbox, "--subagent-model", "gpt-x", "--subagent-effort", "low"]);
+  h.check(`codex subagent: both flags accepted under ${sandbox}`,
+    run.status === 0 && h.pair(run.args, "-s", sandbox)
+      && JSON.stringify(subagentOverrides(run.args)) === JSON.stringify([
+        "agents.default_subagent_model=gpt-x", "agents.default_subagent_reasoning_effort=low"]));
+}
+// Codex keeps every -c that follows `resume` and drops any placed before it.
+const subagentSession = captureSubagent("session",
+  ["--session", "thread-abc", "--subagent-model", "gpt-x", "--subagent-effort", "high", "--effort", "low"]);
+h.check("codex subagent: re-applied after resume on --session",
+  subagentSession.status === 0 && subagentSession.args.slice(0, 3).join(" ") === "exec resume thread-abc"
+    && JSON.stringify(subagentOverrides(subagentSession.args.slice(3))) === JSON.stringify([
+      "agents.default_subagent_model=gpt-x", "agents.default_subagent_reasoning_effort=high"])
+    && configOverrides(subagentSession.args.slice(3)).includes("model_reasoning_effort=low"));
+h.check("codex subagent: recorded on a resumed run",
+  subagentSession.result?.subagentModel === "gpt-x" && subagentSession.result?.subagentEffort === "high");
+const subagentResumeLast = captureSubagent("resume-last",
+  ["--resume-last", "--subagent-model", "gpt-y", "--subagent-effort", "low"]);
+const subagentResumeAt = subagentResumeLast.args.indexOf("resume");
+h.check("codex subagent: re-applied after resume on --resume-last",
+  subagentResumeLast.status === 0 && subagentResumeAt > 0 && subagentResumeLast.args[subagentResumeAt + 1] === "--last"
+    && JSON.stringify(subagentOverrides(subagentResumeLast.args.slice(subagentResumeAt))) === JSON.stringify([
+      "agents.default_subagent_model=gpt-y", "agents.default_subagent_reasoning_effort=low"])
+    && subagentResumeLast.result?.subagentModel === "gpt-y" && subagentResumeLast.result?.subagentEffort === "low");
+const subagentSessionOmitted = captureSubagent("session-omitted", ["--session", "thread-abc"]);
+h.check("codex subagent: omitted on resume, no agents.* override is sent and null is recorded",
+  subagentSessionOmitted.status === 0 && subagentSessionOmitted.args.length > 0
+    && subagentOverrides(subagentSessionOmitted.args).length === 0
+    && subagentSessionOmitted.result?.subagentModel === null && subagentSessionOmitted.result?.subagentEffort === null);
+for (const [flag, name, value] of [
+  ["--subagent-model", "an empty value", ""],
+  ["--subagent-model", "an option-like value", "--read-only"],
+  ["--subagent-model", "a shell-unsafe value", "gpt-x & whoami"],
+  ["--subagent-effort", "an empty value", ""],
+  ["--subagent-effort", "an option-like value", "--read-only"],
+  ["--subagent-effort", "a value with a space", "lo w"],
+  ["--subagent-effort", "a shell-unsafe value", "low&whoami"],
+]) {
+  const outDir = join(h.scratch, `out-subagent-invalid-${flag.slice(2)}-${name.replaceAll(" ", "-")}-codex`);
+  const run = spawnSync(process.execPath,
+    [h.relayPath("codex"), "--brief", h.briefPath, "--out-dir", outDir, flag, value],
+    { env: h.baseEnv, encoding: "utf8" });
+  h.check(`codex subagent: ${flag} with ${name} is rejected before artifacts`,
+    run.status === 2 && run.stderr.includes(flag) && !/unknown option/.test(run.stderr) && !existsSync(outDir));
+}
 // ---- codex --ignore-user-config isolates reviews from ambient MCP/user config ----
 const isolatedOutDir = join(h.scratch, "out-ignore-user-config-codex");
 const isolatedArgsFile = join(h.scratch, "args-ignore-user-config-codex");
@@ -26,6 +234,36 @@ h.check("codex ignore-user-config: forwarded before exec options",
   isolatedRun.status === 0 && isolatedArgs[0] === "exec" && isolatedArgs[1] === "--ignore-user-config");
 h.check("codex ignore-user-config: recorded in result.json",
   existsSync(join(isolatedOutDir, "result.json")) && h.result(isolatedOutDir).ignoreUserConfig === true);
+// ---- codex --no-project-doc keeps project AGENTS.md docs out of the run ----
+const PROJECT_DOC_OVERRIDE = "project_doc_max_bytes=0";
+const projectDocOverrides = (args) => configOverrides(args).filter((override) => override.startsWith("project_doc_max_bytes"));
+const captureProjectDoc = (name, flags) => {
+  const outDir = join(h.scratch, `out-project-doc-${name}-codex`);
+  const argsFile = join(h.scratch, `args-project-doc-${name}-codex`);
+  const run = spawnSync(process.execPath,
+    [h.relayPath("codex"), "--brief", h.briefPath, "--cd", h.freshRepo(`work-project-doc-${name}-codex`), "--out-dir", outDir, ...flags],
+    { env: { ...h.baseEnv, SMOKE_MODE: "capture", SMOKE_ARGS_FILE: argsFile }, encoding: "utf8" });
+  const args = existsSync(argsFile) ? JSON.parse(readFileSync(argsFile, "utf8")) : [];
+  const result = existsSync(join(outDir, "result.json")) ? h.result(outDir) : null;
+  return { status: run.status, args, result };
+};
+const projectDocFresh = captureProjectDoc("fresh", ["--read-only", "--no-project-doc"]);
+h.check("codex no-project-doc: forwarded as the only project_doc_max_bytes override and recorded",
+  projectDocFresh.status === 0
+    && JSON.stringify(projectDocOverrides(projectDocFresh.args)) === JSON.stringify([PROJECT_DOC_OVERRIDE])
+    && projectDocFresh.result?.noProjectDoc === true);
+const projectDocOmitted = captureProjectDoc("omitted", ["--read-only"]);
+h.check("codex no-project-doc: omitted, no project_doc_max_bytes override is sent and false is recorded",
+  projectDocOmitted.status === 0 && projectDocOmitted.args.length > 0
+    && projectDocOverrides(projectDocOmitted.args).length === 0 && projectDocOmitted.result?.noProjectDoc === false);
+// Codex keeps every -c that follows `resume` and drops any placed before it.
+const projectDocSession = captureProjectDoc("session", ["--session", "thread-abc", "--no-project-doc"]);
+h.check("codex no-project-doc: re-applied after resume on --session",
+  projectDocSession.status === 0 && projectDocSession.args.slice(0, 3).join(" ") === "exec resume thread-abc"
+    && JSON.stringify(projectDocOverrides(projectDocSession.args.slice(3))) === JSON.stringify([PROJECT_DOC_OVERRIDE]));
+const projectDocHelp = spawnSync(process.execPath, [h.relayPath("codex"), "--help"], { encoding: "utf8" });
+h.check("codex no-project-doc: help documents the flag",
+  projectDocHelp.status === 0 && projectDocHelp.stdout.includes("--no-project-doc"));
 // ---- codex --clean-env isolates both preflight and dispatch ----
 const cleanEnvHelp = spawnSync(process.execPath, [h.relayPath("codex"), "--help"], { encoding: "utf8" });
 h.check("codex clean-env: help scopes the flag to inherited variables, not same-user secrets",
