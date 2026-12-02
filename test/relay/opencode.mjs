@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 export async function runOpencode(h) {
@@ -406,7 +406,7 @@ export async function runOpencode(h) {
     isolatedCapture.opencodeEnv?.OPENCODE_DISABLE_PROJECT_CONFIG === "1" &&
     isolatedCapture.opencodeEnv?.OPENCODE_DISABLE_CLAUDE_CODE === "1" &&
     basename(isolatedConfig).startsWith("opencode-isolated-") &&
-    existsSync(isolatedConfig) && readdirSync(isolatedConfig).length === 0);
+    isolatedCapture.emptyConfig === true && !existsSync(isolatedConfig));
   h.check("opencode 2.x --isolated: inherited config inputs are dropped",
     ["OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_PROJECT_DISABLE"]
       .every((key) => isolatedCapture.opencodeEnv && !(key in isolatedCapture.opencodeEnv)));

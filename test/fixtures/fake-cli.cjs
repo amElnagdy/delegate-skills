@@ -571,7 +571,7 @@ if (["omp-success", "omp-error"].includes(process.env.SMOKE_MODE)) {
   process.stdin.on("data", (chunk) => { brief += chunk; });
   process.stdin.on("end", () => {
     const opencodeEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith("OPENCODE_")));
-    fs.writeFileSync(process.env.SMOKE_ARGS_FILE, JSON.stringify({ args, brief, opencodeEnv }));
+    fs.writeFileSync(process.env.SMOKE_ARGS_FILE, JSON.stringify({ args, brief, opencodeEnv, emptyConfig: opencodeEnv.OPENCODE_CONFIG_DIR ? fs.existsSync(opencodeEnv.OPENCODE_CONFIG_DIR) && fs.readdirSync(opencodeEnv.OPENCODE_CONFIG_DIR).length === 0 : false }));
     const sid = "ses_smoke_opencode";
     const emit = (value) => fs.writeSync(1, `${JSON.stringify(value)}\n`);
     emit({ type: "step_start", sessionID: sid, part: { type: "step-start" } });

@@ -78,7 +78,7 @@
  */
 
 import {spawn, execSync, execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync, renameSync, readFileSync, existsSync, appendFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, renameSync, readFileSync, existsSync, appendFileSync } from "node:fs";
 import {join, resolve, basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { constants, tmpdir } from "node:os";
@@ -532,7 +532,7 @@ function spawnShellLaunch(binary, argv, options, useShell) {
 }
 
 // Config inputs an inherited environment could use to bring user config back into an isolated run.
-const INHERITED_CONFIG_VARS = ["OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_PROJECT_DISABLE"];
+const INHERITED_CONFIG_VARS = ["OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_PROJECT_DISABLE", "OPENCODE_CONFIG_DIR", "OPENCODE_DISABLE_PROJECT_CONFIG", "OPENCODE_DISABLE_CLAUDE_CODE"];
 
 // An empty OPENCODE_CONFIG_DIR replaces the global config root on 2.x (plugins/, opencode.json,
 // AGENTS.md); credentials live in the data dir, so the login survives. The private server reads
@@ -544,9 +544,11 @@ function childEnv(opts) {
   for (const key of Object.keys(env)) {
     if (INHERITED_CONFIG_VARS.includes(key.toUpperCase())) delete env[key];
   }
+  const configDir = mkdtempSync(join(tmpdir(), "opencode-isolated-"));
+  process.once("exit", () => rmSync(configDir, { recursive: true, force: true }));
   return {
     ...env,
-    OPENCODE_CONFIG_DIR: mkdtempSync(join(tmpdir(), "opencode-isolated-")),
+    OPENCODE_CONFIG_DIR: configDir,
     OPENCODE_DISABLE_PROJECT_CONFIG: "1",
     OPENCODE_DISABLE_CLAUDE_CODE: "1",
   };
