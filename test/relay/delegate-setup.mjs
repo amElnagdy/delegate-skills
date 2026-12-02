@@ -358,6 +358,25 @@ if (observation === "models") {
     });
     h.check("config validate requires provider/model for opencode", rejectBareModel.status === 2);
 
+    // codeneter's relay sends effort as <id>?effort=<level> and refuses it without a
+    // model, so setup must refuse the same lane rather than let dispatch fail.
+    for (const [name, lane, accepted] of [
+      ["effort-only", { implementer: "codeneter", effort: "high" }, false],
+      ["model and effort", { implementer: "codeneter", model: "anthropic/fake-model", effort: "high" }, true],
+      ["model only", { implementer: "codeneter", model: "anthropic/fake-model" }, true],
+    ]) {
+      const laneFile = join(cfgRepo, `codeneter-${name.replaceAll(" ", "-")}.json`);
+      writeFileSync(laneFile, `${JSON.stringify({ version: "delegate-fleet.v1", lanes: { feature: lane } })}\n`);
+      const validated = spawnSync(process.execPath, [join(setupDir, "config.mjs"), "validate", laneFile], {
+        encoding: "utf8",
+        env: process.env,
+      });
+      h.check(`config validate ${accepted ? "accepts" : "refuses"} a codeneter ${name} lane`,
+        accepted
+          ? validated.status === 0
+          : validated.status === 2 && /codeneter effort requires model/.test(validated.stderr));
+    }
+
     const museProvider = {
       version: "delegate-fleet.v1",
       lanes: { feature: { implementer: "muse", provider: "echo" } },

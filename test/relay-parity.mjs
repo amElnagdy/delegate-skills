@@ -16,8 +16,9 @@ const SYMBOLS = [
   ["gitRepoRoot", "function", READ_ONLY_TRIPWIRE_RELAYS],
   ["gitStatusEntries", "function", READ_ONLY_TRIPWIRE_RELAYS],
   ["dirtyPaths", "function", READ_ONLY_TRIPWIRE_RELAYS],
-  ["canonicalFilePath", "function", READ_ONLY_TRIPWIRE_RELAYS],
-  ["asciiFold", "function", READ_ONLY_TRIPWIRE_RELAYS],
+  // codeneter has no read-only tripwire but uses these two to refuse a case-aliased --out-dir artifact.
+  ["canonicalFilePath", "function", [...READ_ONLY_TRIPWIRE_RELAYS, "codeneter"]],
+  ["asciiFold", "function", [...READ_ONLY_TRIPWIRE_RELAYS, "codeneter"]],
   ["gitPathKey", "function", READ_ONLY_TRIPWIRE_RELAYS],
   ["gitPathIsExcluded", "function", READ_ONLY_TRIPWIRE_RELAYS],
   ["gitTripwireState", "function", READ_ONLY_TRIPWIRE_RELAYS],

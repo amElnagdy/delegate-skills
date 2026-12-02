@@ -1,6 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const setupDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "skills", "delegate-setup", "scripts");
 
 // Every dispatch carries these, in this order: stream-json is what makes the run
 // machine-readable, and --workspace makes a resumed session refuse another folder.
@@ -33,7 +36,167 @@ function homeWith(h, name, contents) {
   return home;
 }
 
+// Scenarios that hold on every platform, so they run on the Windows CI leg too:
+// there the relay launches codeneter.cmd through cmd.exe, and the filesystem
+// ignores case. os.homedir() reads USERPROFILE on Windows and HOME elsewhere.
+async function runPortable(h) {
+const homeEnv = (home) => ({ HOME: home, USERPROFILE: home });
+const cleanEnv = homeEnv(homeWith(h, "portable", null));
+const wholeEvents = (bytes) => bytes.toString("utf8").trimEnd().split("\n").every((line) => {
+  try { JSON.parse(line); return true; } catch { return false; }
+});
+// events.jsonl is the CLI's stdout byte for byte. A huge final report puts both its
+// assistant message and the result event over the relay's line limit; the verdict is
+// still read from the `ok` that opens the result line.
+for (const [shape, expected] of [
+  ["ok", { exit: 0, status: "completed", error: null }],
+  ["failed", { exit: 1, status: "failed", error: "codeneter reported a failure, but its result event is over the relay's 1048576-character event limit" }],
+  ["unordered", { exit: 1, status: "failed", error: "cannot confirm the outcome" }],
+]) {
+  const copy = join(h.scratch, `stdout-oversized-${shape}-codeneter`);
+  const { run, outDir, value } = dispatch(h, `oversized-${shape}`, [], {
+    ...cleanEnv, SMOKE_MODE: "codeneter-oversized-result", SMOKE_RESULT_SHAPE: shape, SMOKE_STDOUT_COPY: copy,
+  });
+  const logged = readFileSync(join(outDir, "events.jsonl"));
+  h.check(`codeneter oversized result (${shape}): events.jsonl is the CLI's stdout byte for byte`,
+    logged.equals(readFileSync(copy)) && wholeEvents(logged));
+  h.check(`codeneter oversized result (${shape}): reported as over the size limit, never as missing`,
+    run.status === expected.exit &&
+    value.status === expected.status &&
+    value.exitCode === expected.exit &&
+    value.resultEvent === "over_limit" &&
+    value.oversizedEvents === 2 &&
+    (expected.error === null ? value.error === undefined : value.error?.includes(expected.error)) &&
+    !String(value.error ?? "").includes("without a result event") &&
+    value.sessionId === "session-1790000000000-fake01");
+  // The unread report is never replaced by an older message.
+  h.check(`codeneter oversized result (${shape}): no earlier message stands in for the report`,
+    value.finalMessage === "" && value.finalPath === null);
+  if (shape === "ok") {
+    h.check("codeneter oversized result (ok): the summary points to events.jsonl for the report",
+      /reported success, but its result event is over the relay's 1048576-character limit/.test(run.stdout));
+  }
+}
+// Only the oversized line is skipped: the result event after it still parses.
+{
+  const copy = join(h.scratch, "stdout-oversized-tool-codeneter");
+  const { run, outDir, value } = dispatch(h, "oversized-tool", [], {
+    ...cleanEnv, SMOKE_MODE: "codeneter-oversized-tool", SMOKE_STDOUT_COPY: copy,
+  });
+  const logged = readFileSync(join(outDir, "events.jsonl"));
+  h.check("codeneter oversized tool event: events.jsonl is the CLI's stdout byte for byte",
+    logged.equals(readFileSync(copy)) && wholeEvents(logged));
+  h.check("codeneter oversized tool event: the result event after it still completes the run",
+    run.status === 0 &&
+    value.status === "completed" &&
+    value.resultEvent === "parsed" &&
+    value.oversizedEvents === 1 &&
+    value.tools.started === 3 &&
+    value.finalMessage === "fake codeneter completed");
+  h.check("codeneter oversized tool event: the summary says a line was not parsed",
+    /1 event line was over the relay's 1048576-character limit and not parsed/.test(run.stdout));
+}
+{
+  const copy = join(h.scratch, "stdout-unterminated-codeneter");
+  const { run, outDir, value } = dispatch(h, "unterminated", [], {
+    ...cleanEnv, SMOKE_NO_TRAILING_NEWLINE: "1", SMOKE_STDOUT_COPY: copy,
+  });
+  h.check("codeneter unterminated last line: parsed, and logged without an added newline",
+    run.status === 0 &&
+    value.status === "completed" &&
+    readFileSync(join(outDir, "events.jsonl")).equals(readFileSync(copy)));
+}
+// On a case-insensitive filesystem (Windows, macOS) Result.json IS result.json:
+// publishing the result would replace it. The relay refuses any differently cased
+// artifact before dispatch; a case-sensitive filesystem keeps them apart.
+{
+  const caseProbe = join(h.scratch, "case-probe-codeneter");
+  writeFileSync(caseProbe, "lower\n");
+  writeFileSync(join(h.scratch, "CASE-PROBE-CODENETER"), "upper\n");
+  const caseSensitive = readFileSync(caseProbe, "utf8") === "lower\n";
+  for (const artifact of ["Result.json", "FINAL.txt", "Brief.txt", "Events.JSONL"]) {
+    const slug = `case-${artifact.toLowerCase().replace(".", "-")}`;
+    const workDir = h.freshRepo(`work-${slug}-codeneter`);
+    const outDir = join(h.scratch, `out-${slug}-codeneter`);
+    const argsFile = join(h.scratch, `args-${slug}-codeneter`);
+    mkdirSync(outDir, { recursive: true });
+    const userFile = join(outDir, artifact);
+    writeFileSync(userFile, "the user's own file\n");
+    const run = spawnSync(process.execPath, [
+      h.relayPath("codeneter"),
+      "--brief", h.briefPath,
+      "--cd", workDir,
+      "--out-dir", outDir,
+    ], {
+      env: { ...h.baseEnv, ...cleanEnv, SMOKE_MODE: "codeneter-success", SMOKE_ARGS_FILE: argsFile },
+      encoding: "utf8",
+    });
+    const kept = readFileSync(userFile, "utf8") === "the user's own file\n";
+    if (caseSensitive) {
+      h.check(`codeneter ${artifact}: a distinct file on a case-sensitive filesystem is left alone`,
+        run.status === 0 && kept && h.result(outDir).status === "completed");
+    } else {
+      h.check(`codeneter ${artifact}: a case-aliased artifact is refused before dispatch and left untouched`,
+        run.status === 2 &&
+        run.stderr.includes(`case-aliased ${artifact.toLowerCase()} artifact`) &&
+        !existsSync(argsFile) &&
+        kept);
+    }
+  }
+}
+// A lane's effort needs a model. Setup refuses an effort-only lane when it is written;
+// one edited in by hand is refused the same way when the relay resolves it.
+{
+  const fleetHome = homeWith(h, "lane", null);
+  const configDir = join(fleetHome, ".config", "delegate-skills");
+  mkdirSync(configDir, { recursive: true });
+  // Pin XDG to the same place, so a host XDG_CONFIG_HOME cannot point elsewhere.
+  const fleetEnv = { ...homeEnv(fleetHome), XDG_CONFIG_HOME: join(fleetHome, ".config") };
+  const lanes = {
+    "effort-only": { implementer: "codeneter", effort: "high" },
+  };
+  writeFileSync(join(configDir, "config.json"), `${JSON.stringify({ version: "delegate-fleet.v1", lanes })}\n`);
+  const outDir = join(h.scratch, "out-lane-effort-only-codeneter");
+  const argsFile = join(h.scratch, "args-lane-effort-only-codeneter");
+  const run = spawnSync(process.execPath, [
+    h.relayPath("codeneter"),
+    "--brief", h.briefPath,
+    "--cd", h.freshRepo("work-lane-effort-only-codeneter"),
+    "--out-dir", outDir,
+    "--lane", "effort-only",
+  ], { env: { ...h.baseEnv, ...fleetEnv, SMOKE_MODE: "codeneter-success", SMOKE_ARGS_FILE: argsFile }, encoding: "utf8" });
+  h.check("codeneter lane: an effort-only lane is refused with setup's reason, before dispatch",
+    run.status === 2 &&
+    /codeneter effort requires model/.test(run.stderr) &&
+    !existsSync(argsFile) &&
+    !existsSync(join(outDir, "result.json")));
+
+  // A fresh home: setup will not write over the invalid config above.
+  const tunedHome = homeWith(h, "lane-tuned", null);
+  const tunedEnv = { ...homeEnv(tunedHome), XDG_CONFIG_HOME: join(tunedHome, ".config") };
+  const laneFile = join(h.scratch, "lanes-codeneter.json");
+  writeFileSync(laneFile, `${JSON.stringify({
+    version: "delegate-fleet.v1",
+    lanes: { tuned: { implementer: "codeneter", model: "anthropic/fake-model", effort: "high" } },
+  })}\n`);
+  const written = spawnSync(process.execPath, [join(setupDir, "config.mjs"), "write", "--scope", "global", laneFile], {
+    env: { ...h.baseEnv, ...tunedEnv },
+    encoding: "utf8",
+  });
+  h.check("codeneter lane: setup writes a model and effort lane", written.status === 0);
+  const { run: tuned, captured, value } = dispatch(h, "lane-tuned", ["--lane", "tuned"], tunedEnv);
+  // On Windows the workspace reaches cmd.exe quoted, so only the model words are compared.
+  h.check("codeneter lane: model and effort from the lane reach the CLI as <id>?effort=<level>",
+    tuned.status === 0 &&
+    JSON.stringify(captured.args.slice(-2)) === JSON.stringify(["--model", "anthropic/fake-model?effort=high"]) &&
+    value.lane === "tuned" &&
+    value.model === "anthropic/fake-model" &&
+    value.effort === "high");
+}
+}
+
 export async function runCodeneter(h) {
+await runPortable(h);
 if (h.WIN) {
   const { run, captured } = dispatch(h, "windows-codeneter-shim", []);
   const worked = run.status === 0 && captured.brief.includes("smoke brief");
@@ -72,6 +235,8 @@ for (const scenario of [
     value.auto === scenario.relayArgs.includes("--auto") &&
     value.resumed === scenario.relayArgs.includes("--session") &&
     JSON.stringify(value.tools) === JSON.stringify({ started: 2, failed: 1, refused: 1 }) &&
+    value.resultEvent === "parsed" &&
+    value.oversizedEvents === 0 &&
     Array.isArray(value.touchedFiles) && value.touchedFiles.length === 0);
   h.check(`codeneter ${scenario.name}: final.txt holds the report`,
     value.finalPath === join(outDir, "final.txt") &&
@@ -114,6 +279,7 @@ for (const scenario of [
   h.check("codeneter no result: result reports failed and says why",
     value.status === "failed" &&
     value.error?.includes("without a result event") &&
+    value.resultEvent === "missing" &&
     value.sessionId === "session-1790000000000-fake01");
 }
 // autoApprove in the CLI's config would approve everything with no flag: refuse it

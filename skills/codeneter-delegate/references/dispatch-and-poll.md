@@ -40,7 +40,7 @@ Options:
 | `--auto` | Approve terminal commands, file deletions, and MCP calls for this run. No sandbox. Not remembered by a resumed session. |
 | `--session <id>` | Continue one saved session by id (the `sessionId` from a prior `result.json`); send only the delta brief. The CLI refuses a session saved under a different `--cd`. |
 | `--timeout <dur>` | Relay-side watchdog (e.g. `30m`, `2h`); on expiry the child's process tree is killed and `result.json` gets `status: "timeout"`. Off by default. |
-| `--out-dir <dir>` | Where artifacts go (default: a fresh private dir under the system temp dir). |
+| `--out-dir <dir>` | Where artifacts go (default: a fresh private dir under the system temp dir). An existing directory may hold only a prior relay run's artifacts; a differently cased one (`Result.json`) is refused, since on macOS and Windows it is the same file. |
 
 Artifacts default to the system temp dir so relay-created files stay out of the target repository.
 On POSIX, that directory is mode `0700` and its files are created as `0600`.
@@ -76,19 +76,28 @@ inherited unchanged, so the CLI's own sign-in works as it does at your terminal.
 - `errorKind` — the CLI's own classification of a sign-in failure: `sign_in_required`,
   `access_denied`, or `auth_unavailable`; otherwise `null`
 - `limit` — the usage-limit payload when the run stopped at one (`title`, `message`); otherwise `null`
+- `resultEvent` — whether the CLI's closing `result` event was `parsed`, `over_limit` (it arrived, but
+  its line is longer than the relay's 1,048,576-character limit), or `missing` (the stream ended
+  without one); `null` when CodeNeter was never dispatched. An `over_limit` event still decides the
+  outcome: the CLI writes `ok` first, so the relay reads the verdict from the start of the line and
+  leaves the report in `events.jsonl`
+- `oversizedEvents` — event lines over that limit. The relay skips them without parsing, so `tools`
+  counts can be low when this is above zero; `events.jsonl` still has them whole
 - `tools` — `started`, `failed`, and `refused` counts from the event stream. `refused` counts actions
   the CLI turned down because approvals were off ("User rejected …"); above zero on a run without
   `--auto`, the implementer could not run what the brief asked for
 - `finalMessage` — CodeNeter's own final report (the `<structured_output_contract>` you asked for),
   from the `result` event's `response`, or the last assistant message when that is empty; written to
-  `finalPath` only when non-empty
+  `finalPath` only when non-empty. Empty when the report was too long to read (`resultEvent:
+  "over_limit"`): an earlier message never stands in for it
 - `touchedFiles` — `git status --porcelain` lines in the workspace: your review starting point. `null`
   (not `[]`) when git can't report — `git` missing, or a non-repo workspace; `[]` means git ran and the
   tree is clean
 - `auto` / `configAutoApprove` / `autonomy` — whether `--auto` was passed, what the CLI's config said
   at launch, and the resulting posture in plain words
-- `briefPath` / `eventsPath` / `finalPath` — the exact brief the relay sent, the raw event stream, and
-  the final-message file; `finalPath` is `null` when `finalMessage` is empty
+- `briefPath` / `eventsPath` / `finalPath` — the exact brief the relay sent, the event stream byte for
+  byte as the CLI wrote it, and the final-message file; `finalPath` is `null` when `finalMessage` is
+  empty
 - `workdir`, `tool`, `model`, `effort`, `mode`, `session`, `resumed`, `lane`, `laneSource`,
   `startedAt`, `finishedAt` — `model`, `effort`, and `mode` are what you asked for
 - `stderrTail` — last ~20 stderr lines; present on every run that did not complete (`failed`,
@@ -117,7 +126,7 @@ The helper blocks until CodeNeter finishes. Back it with whatever your orchestra
 - **`status: codeneter_unavailable` (exit 127):** the binary wasn't found on the relay's PATH. Install
   the CLI (`npm install -g @codeneter/cli`), then re-dispatch.
 - **an `error` mentioning `version preflight` (`failed`, or `timeout` at exit 124):** the bounded
-  `codeneter --version` probe exited non-zero or hung past its cap (10s, or `--timeout` when shorter),
+  `codeneter --version` probe exited non-zero or hung past its cap (60s, or `--timeout` when shorter),
   so CodeNeter was never dispatched. Run `codeneter --version` yourself.
 - **`status: failed` with `errorKind`:** the sign-in, not the work. `sign_in_required` → run
   `codeneter login`; `access_denied` → signing in again will not help; `auth_unavailable` → the
@@ -127,6 +136,11 @@ The helper blocks until CodeNeter finishes. Back it with whatever your orchestra
 - **`status: failed` with `codeneter reported a failure` in the `error`:** the CLI's own result event
   said the run failed and why — for example `Session not found`, a session that `belongs to` another
   folder (resume it with the `--cd` it was saved under), or a provider error.
+- **`resultEvent: "over_limit"`:** the final report was too long for the relay to hold (over
+  1,048,576 characters on one line). With `status: completed`, the CLI said `ok` and exited 0, but
+  `finalMessage` is empty: read the report from the last line of `eventsPath`, which holds it intact.
+  With `status: failed`, the CLI reported a failure (or the line's start could not be read); the
+  `error` says which; read the CLI's reason from that same last line.
 - **`status: failed` with `without a result event` in the `error`:** the stream ended without the
   closing event, so nothing proves the task finished — the CLI crashed, was killed from outside, or
   rejected its command line. `stderrTail` usually names the cause; read `eventsPath` and the diff
@@ -154,7 +168,7 @@ The helper blocks until CodeNeter finishes. Back it with whatever your orchestra
 
 ## Recovering lost work
 
-`events.jsonl` records every event CodeNeter streamed — each tool call as it started and finished, and
+`events.jsonl` is CodeNeter's stdout byte for byte: every event it streamed, each tool call as it started and finished, and
 every assistant message. If finished work is lost — the run killed late, or the tree damaged afterward
 — read the event log before re-dispatching: it is the map of what the run did. The log contains
 whatever the run read or wrote, so treat it as sensitive as the repo itself.

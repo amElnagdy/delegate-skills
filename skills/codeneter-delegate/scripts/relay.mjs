@@ -62,6 +62,12 @@
  *   limit from its result event, tools (started, failed, refused for lack of
  *   approval), finalMessage (its report), touchedFiles (git porcelain, null if
  *   git can't report), and the paths to events.jsonl and final.txt.
+ *   events.jsonl is codeneter's stdout byte for byte. An event line longer than
+ *   1,048,576 characters is kept there but not parsed: resultEvent says whether
+ *   the closing result event was parsed, over that limit, or missing, and
+ *   oversizedEvents counts the lines skipped. An over-limit result event still
+ *   decides the outcome through the `ok` that opens its line; its report is then
+ *   left unread in events.jsonl.
  *
  * Exit codes: a pre-run usage error (bad/missing args, empty brief, a brief
  * starting with "/", autoApprove on without --auto) exits 2 before any run and
@@ -86,6 +92,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -100,8 +107,9 @@ import { StringDecoder } from "node:string_decoder";
 const MAX_BUFFERED_CHARS = 1_048_576;
 // Batch size for the event log; small enough to bound memory, large enough that the
 // stdout pipe keeps draining while we write.
-const EVENT_FLUSH_CHARS = 262_144;
-const VERSION_PROBE_TIMEOUT_MS = 10_000;
+const EVENT_FLUSH_BYTES = 262_144;
+// A loaded Windows host made a 10s ceiling abort healthy dispatches; allow 60s (see #149).
+const VERSION_PROBE_TIMEOUT_MS = 60_000;
 const MAX_TIMER_MS = 2_147_483_647;
 const SAFE_SESSION = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 // Model IDs as `codeneter models` prints them (provider/model). Effort is a separate
@@ -410,6 +418,27 @@ function gitTouchedFiles(cwd) {
   }
 }
 
+function asciiFold(value) {
+  return value.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+}
+
+function canonicalFilePath(path) {
+  const absolute = resolve(path);
+  let parent;
+  try { parent = realpathSync.native(dirname(absolute)); } catch { return absolute; }
+  const leaf = basename(absolute);
+  const canonical = join(parent, leaf);
+  try { lstatSync(canonical); } catch { return canonical; }
+  try {
+    const entries = readdirSync(parent);
+    if (entries.includes(leaf)) return canonical;
+    const matches = entries.filter((entry) => asciiFold(entry) === asciiFold(leaf));
+    return join(parent, matches.length === 1 ? matches[0] : leaf);
+  } catch {
+    return canonical;
+  }
+}
+
 function buildArgv(opts) {
   // The brief goes in on stdin, never in argv, so the win32 cmd.exe launch only ever
   // sees fixed words, token-validated values, and one quoted path. --workspace is
@@ -437,7 +466,7 @@ function scanEventLine(line, state) {
   try {
     event = JSON.parse(line);
   } catch {
-    return; // a partial or oversized line; events.jsonl keeps it either way
+    return; // a malformed line; events.jsonl keeps it either way
   }
   if (!event || typeof event !== "object") return;
   if (typeof event.sessionId === "string" && event.sessionId) state.sessionId = event.sessionId;
@@ -474,26 +503,79 @@ function scanEventLine(line, state) {
 }
 
 /**
- * Buffer the event log instead of appending per line: a relay that blocks on a
- * synchronous write for every line drains the stdout pipe slowly. Lines are parsed
- * in memory as they arrive and flushed in batches.
+ * events.jsonl is codeneter's stdout byte for byte: chunks are logged as they
+ * arrive, before any decoding or line splitting, so parsing can never change
+ * the record. They are batched because a synchronous write per chunk drains the
+ * stdout pipe slowly.
  */
-function recordEventLine(run, line, state) {
-  state.pending.push(line, "\n");
-  state.pendingChars += line.length + 1;
-  if (state.pendingChars >= EVENT_FLUSH_CHARS) flushEvents(run, state);
-  scanEventLine(line, state);
+function logEventBytes(run, chunk, state) {
+  state.pending.push(chunk);
+  state.pendingBytes += chunk.length;
+  if (state.pendingBytes >= EVENT_FLUSH_BYTES) flushEvents(run, state);
 }
 
 function flushEvents(run, state) {
   if (state.pending.length === 0) return;
-  const batch = state.pending.join("");
+  const batch = Buffer.concat(state.pending);
   state.pending = [];
-  state.pendingChars = 0;
+  state.pendingBytes = 0;
   try {
-    appendFileSync(run.eventsPath, batch, "utf8");
+    appendFileSync(run.eventsPath, batch);
   } catch {
     // The log is a diagnostic aid; losing it must not lose the run's result.
+  }
+}
+
+/**
+ * Split decoded stdout into event lines for scanEventLine. Memory is bounded by
+ * MAX_BUFFERED_CHARS: a longer line is never parsed, whether it arrived in one
+ * chunk or many. Its opening characters are kept to name its type, the rest of
+ * it is dropped up to the next newline, and the next line parses normally.
+ */
+function scanStdoutText(text, state) {
+  state.lineBuf += text;
+  let nl;
+  while ((nl = state.lineBuf.indexOf("\n")) !== -1) {
+    const line = state.lineBuf.slice(0, nl);
+    state.lineBuf = state.lineBuf.slice(nl + 1);
+    if (state.skippingLine) {
+      state.skippingLine = false; // the tail of a line already counted as oversized
+      continue;
+    }
+    takeEventLine(line, state);
+  }
+  if (state.skippingLine) {
+    state.lineBuf = "";
+  } else if (state.lineBuf.length > MAX_BUFFERED_CHARS) {
+    noteOversizedEvent(state.lineBuf, state);
+    state.lineBuf = "";
+    state.skippingLine = true;
+  }
+}
+
+function takeEventLine(line, state) {
+  if (line.length > MAX_BUFFERED_CHARS) {
+    noteOversizedEvent(line, state);
+    return;
+  }
+  if (line.trim()) scanEventLine(line, state);
+}
+
+function noteOversizedEvent(prefix, state) {
+  state.oversizedEvents += 1;
+  // The CLI writes each event with JSON.stringify and `type` as its first key, so
+  // the line's opening names it even though the line itself is never parsed.
+  const type = /^\s*\{"type":"([a-z_]+)"[,}]/.exec(prefix)?.[1] ?? null;
+  // The latest message is now one the relay cannot read; never report an older one
+  // as the run's final report.
+  if (type === "assistant_message") state.lastText = null;
+  if (type === "result") {
+    state.resultOversized = true;
+    // Every result event the CLI writes puts `ok` right after `type`, so the verdict
+    // is readable even when the report after it is not. Any other opening leaves the
+    // outcome unknown.
+    const ok = /^\s*\{"type":"result","ok":(true|false)[,}]/.exec(prefix)?.[1];
+    state.oversizedResultOk = ok === undefined ? null : ok === "true";
   }
 }
 
@@ -511,6 +593,16 @@ function prepareRunDir(opts, brief) {
     resultPath: join(outDir, "result.json"),
   };
   const paths = [run.finalPath, run.resultPath, run.briefPath, run.eventsPath];
+  // On a case-insensitive filesystem (macOS and Windows by default) Result.json IS
+  // result.json: publishing the result would replace it, and the name checks below
+  // would not see it. Refuse any differently cased artifact first, so those checks
+  // can compare exact names. canonicalFilePath only reports a different case when
+  // the filesystem resolved the lowercase name to that file.
+  for (const path of paths) {
+    if (basename(canonicalFilePath(path)) !== basename(path)) {
+      fail(`--out-dir contains a case-aliased ${basename(path)} artifact`);
+    }
+  }
   let entries = [];
   try { entries = readdirSync(outDir); } catch { /* the writers report an unusable output directory */ }
   const collides = paths.some((path) => entries.includes(basename(path)));
@@ -533,7 +625,8 @@ function prepareRunDir(opts, brief) {
       }
     } catch { /* the writer will report an unusable artifact path */ }
   }
-  // Exclusive creation closes the cleanup-to-write race.
+  // Exclusive creation closes the cleanup-to-write race and refuses a
+  // differently cased endpoint on case-insensitive filesystems.
   writeFileSync(run.briefPath, brief, { encoding: "utf8", mode: PRIVATE_FILE_MODE, flag: "wx" });
   writeFileSync(run.eventsPath, "", { encoding: "utf8", mode: PRIVATE_FILE_MODE, flag: "wx" });
   return run;
@@ -570,6 +663,8 @@ function makeResultWriter(opts, version, run) {
       resolvedMode: null,
       errorKind: null,
       limit: null,
+      resultEvent: null,
+      oversizedEvents: 0,
       tools: { started: 0, failed: 0, refused: 0 },
       ...extra,
     };
@@ -668,6 +763,10 @@ function runFields(state) {
     resolvedMode: state.resolvedMode,
     errorKind: state.result?.errorKind ?? null,
     limit: state.result?.limit ?? null,
+    // "over_limit" is not "missing": the CLI did send its result event, but the
+    // relay will not hold a line that size, so it cannot say what the event reported.
+    resultEvent: state.result ? "parsed" : state.resultOversized ? "over_limit" : "missing",
+    oversizedEvents: state.oversizedEvents,
     tools: { ...state.tools },
   };
 }
@@ -684,10 +783,14 @@ function dispatchToCodeneter(opts, brief, run, writeResult) {
     lastText: null,
     result: null,
     tools: { started: 0, failed: 0, refused: 0 },
+    oversizedEvents: 0,
+    resultOversized: false,
+    oversizedResultOk: null,
+    lineBuf: "",
+    skippingLine: false,
     pending: [],
-    pendingChars: 0,
+    pendingBytes: 0,
   };
-  let stdoutBuf = "";
   const stderrTail = [];
 
   // Decode across chunk boundaries: a multibyte UTF-8 character split between
@@ -696,20 +799,8 @@ function dispatchToCodeneter(opts, brief, run, writeResult) {
   const stderrDecoder = new StringDecoder("utf8");
 
   child.stdout.on("data", (chunk) => {
-    stdoutBuf += stdoutDecoder.write(chunk);
-    let nl;
-    while ((nl = stdoutBuf.indexOf("\n")) !== -1) {
-      const line = stdoutBuf.slice(0, nl);
-      stdoutBuf = stdoutBuf.slice(nl + 1);
-      if (!line.trim()) continue;
-      recordEventLine(run, line, state);
-    }
-    // Flush an oversized line as a fragment rather than growing the buffer without bound;
-    // the fragment cannot be parsed, and events.jsonl still keeps it.
-    if (stdoutBuf.length > MAX_BUFFERED_CHARS) {
-      recordEventLine(run, stdoutBuf, state);
-      stdoutBuf = "";
-    }
+    logEventBytes(run, chunk, state);
+    scanStdoutText(stdoutDecoder.write(chunk), state);
   });
 
   child.stderr.on("data", (chunk) => {
@@ -842,20 +933,38 @@ function dispatchToCodeneter(opts, brief, run, writeResult) {
     // a descendant that ignored SIGTERM must not outlive the timeout report: once the
     // parent is down, sweep the group (no-op where taskkill already felled the tree)
     if (watchdogFired) killChild(child, "SIGKILL");
-    if (stdoutBuf.trim()) recordEventLine(run, stdoutBuf, state);
+    // A stream that ends without a newline still holds its last line (its bytes are
+    // already logged as they arrived).
+    scanStdoutText(stdoutDecoder.end(), state);
+    if (!state.skippingLine) takeEventLine(state.lineBuf, state);
+    state.lineBuf = "";
     flushEvents(run, state);
     const final = persistFinal();
     // A result event that says ok is the only proof of a finished task: a missing
-    // event means the stream was cut or the CLI rejected its arguments.
-    const cliOk = code === 0 && state.result?.ok === true;
+    // event means the stream was cut or the CLI rejected its arguments. An event over
+    // the size limit still proves it through the `ok` at the start of its line.
+    const verdict = state.result ? state.result.ok === true : state.resultOversized ? state.oversizedResultOk : null;
+    const cliOk = code === 0 && verdict === true;
     const succeeded = cliOk && !watchdogFired && final.error === null;
     const mapped = code ?? (constants.signals[signal] ? 128 + constants.signals[signal] : 1);
     const touched = gitTouchedFiles(opts.cd);
     const limitText = state.result?.limit
       ? [state.result.limit.title, state.result.limit.message].filter((part) => typeof part === "string" && part).join(": ")
       : "";
+    const skipped = state.oversizedEvents > 0
+      ? `; ${state.oversizedEvents} event line${state.oversizedEvents === 1 ? " was" : "s were"} over the relay's ${MAX_BUFFERED_CHARS}-character limit and not parsed`
+      : "";
+    const overLimit = `its result event is over the relay's ${MAX_BUFFERED_CHARS}-character event limit, so the relay did not read`;
     const cliError = !state.result
-      ? `codeneter exited ${code ?? signal} without a result event`
+      ? !state.resultOversized
+        ? `codeneter exited ${code ?? signal} without a result event${skipped}`
+        : verdict === null
+          ? `codeneter's result event is over the relay's ${MAX_BUFFERED_CHARS}-character event limit, so the relay did not parse it and cannot confirm the outcome (codeneter exited ${code ?? signal}); the event is intact in events.jsonl`
+          : verdict === false
+            ? `codeneter reported a failure, but ${overLimit} why; the event is intact in events.jsonl`
+            : code !== 0
+              ? `codeneter reported success but exited ${code ?? signal}`
+              : null
       : state.result.ok !== true
         ? state.result.error
           ? `codeneter reported a failure: ${state.result.error}`
@@ -942,6 +1051,12 @@ function printSummary(result, resultPath) {
   if (result.resolvedModel) lines.push(`model: ${result.resolvedModel}${result.resolvedMode ? `  ·  mode: ${result.resolvedMode}` : ""}`);
   const tools = result.tools ?? { started: 0, failed: 0, refused: 0 };
   if (tools.started > 0) lines.push(`tools: ${tools.started} started, ${tools.failed} failed`);
+  if (result.resultEvent === "over_limit" && result.status === "completed") {
+    lines.push(`note: codeneter reported success, but its result event is over the relay's ${MAX_BUFFERED_CHARS}-character limit, so its final report was not read; read the last line of ${result.eventsPath}`);
+  }
+  if (result.oversizedEvents > 0) {
+    lines.push(`note: ${result.oversizedEvents} event line${result.oversizedEvents === 1 ? " was" : "s were"} over the relay's ${MAX_BUFFERED_CHARS}-character limit and not parsed, so the counts above may be low; events.jsonl has ${result.oversizedEvents === 1 ? "it" : "them"} intact`);
+  }
   if (tools.refused > 0 && !result.auto) {
     lines.push(`approvals: ${tools.refused} action${tools.refused === 1 ? " was" : "s were"} refused because approvals are off — the implementer could not run them; run the gates yourself, or re-dispatch with --auto only if the user accepts unattended commands`);
   }
