@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from "node:path";
 
 export async function runPreflight(h) {
-for (const skill of ["codex", "opencode", "grok", "kimi", "warp"]) {
+for (const skill of ["codex", "opencode", "grok", "kimi", "muse", "warp"]) {
   const workDir = h.freshRepo(`work-preflight-${skill}`);
   for (const [suffix, expectedStatus, expectedExit] of [
     ["version-hang", "timeout", 124],
@@ -57,5 +57,28 @@ if (!h.WIN) {
     preflight.status === 124 &&
     existsSync(join(outDir, "result.json")) &&
     h.result(outDir).status === "timeout");
+}
+
+// Node 24 warns for shell:true plus an args array. Exercise both each .cmd
+// version probe and its dispatch through the native Windows shim harness.
+if (h.WIN && Number(process.versions.node.split(".")[0]) >= 24) {
+  for (const skill of ["cline", "codex", "commandcode", "copilot", "grok", "mcode", "opencode", "pi", "zcode"]) {
+    const workDir = h.freshRepo(`work-dep0190-${skill}`);
+    const outDir = join(h.scratch, `out-dep0190-${skill}`);
+    const argsPath = join(h.scratch, `args-dep0190-${skill}.json`);
+    const env = { ...h.baseEnv, SMOKE_MODE: "capture", SMOKE_ARGS_FILE: argsPath };
+    delete env.ZCODE_CLI;
+    const run = spawnSync(process.execPath, [
+      h.relayPath(skill),
+      "--brief", h.briefPath,
+      "--cd", workDir,
+      "--out-dir", outDir,
+      "--timeout", "10s",
+      ...h.EXTRA_ARGS[skill],
+    ], { env, encoding: "utf8", timeout: 20_000 });
+    const passed = existsSync(argsPath) && !run.stderr.includes("DEP0190");
+    if (!passed) console.error(`${skill} Windows launch diagnostics: status=${run.status}, captured=${existsSync(argsPath)}, stderr=${run.stderr}`);
+    h.check(`${skill} Windows Node 24 launch: version probe and dispatch avoid DEP0190`, passed);
+  }
 }
 }

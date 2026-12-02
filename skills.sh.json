@@ -12,6 +12,7 @@
         "agy-delegate",
         "grok-delegate",
         "kimi-delegate",
+        "muse-delegate",
         "qoder-delegate",
         "vibe-delegate",
         "cursor-delegate",
@@ -21,7 +22,8 @@
         "copilot-delegate",
         "warp-delegate",
         "zcode-delegate",
-        "commandcode-delegate"
+        "commandcode-delegate",
+        "mcode-delegate"
       ]
     },
     {
