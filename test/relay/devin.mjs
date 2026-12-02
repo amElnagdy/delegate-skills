@@ -1,6 +1,6 @@
-import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 
 // Devin is launched as `devin --print --process-model in-process --respect-workspace-trust false`,
 // with the permission mode explicit and the brief on --prompt-file (never argv).
@@ -33,6 +33,96 @@ if (h.WIN) {
   h.check("devin windows: the native fake receives the brief through --prompt-file",
     run.status === 0 && captured.brief.includes("smoke brief"));
   return;
+}
+// A reused --out-dir may only continue from a prior relay result; stale terminal
+// artifacts disappear before the current run writes its own.
+{
+  const workDir = h.freshRepo("work-reused-out-dir-devin");
+  const outDir = join(h.scratch, "out-reused-devin");
+  const resultPath = join(outDir, "result.json");
+  const finalPath = join(outDir, "final.txt");
+  mkdirSync(outDir);
+  writeFileSync(resultPath, "{\"schema\":\"delegate-relay.result.v1\"}\n");
+  writeFileSync(finalPath, "stale report\n");
+  const child = spawn(process.execPath, [
+    h.relayPath("devin"), "--brief", h.briefPath, "--cd", workDir, "--out-dir", outDir, "--timeout", "5s",
+  ], { env: { ...h.baseEnv, SMOKE_MODE: "devin-version-hang" }, stdio: "ignore" });
+  h.check("devin reused out-dir: stale terminal artifacts disappear before completion",
+    await h.until(() => !existsSync(resultPath) && !existsSync(finalPath), 4_000));
+  const exitCode = await new Promise((resolve) => child.on("close", resolve));
+  h.check("devin reused out-dir: current run publishes its own terminal result",
+    exitCode === 124 && h.result(outDir).status === "timeout");
+}
+{
+  const workDir = h.freshRepo("work-untrusted-out-dir-devin");
+  const outDir = join(h.scratch, "out-untrusted-out-dir-devin");
+  mkdirSync(outDir);
+  const finalPath = join(outDir, "final.txt");
+  writeFileSync(finalPath, "user report\n");
+  const rejected = spawnSync(process.execPath, [
+    h.relayPath("devin"), "--brief", h.briefPath, "--cd", workDir, "--out-dir", outDir,
+  ], { env: h.baseEnv, encoding: "utf8" });
+  h.check("devin untrusted out-dir: existing artifacts are rejected untouched",
+    rejected.status === 2 && readFileSync(finalPath, "utf8") === "user report\n");
+}
+{
+  const workDir = h.freshRepo("work-result-symlink-devin");
+  const outDir = join(h.scratch, "out-result-symlink-devin");
+  const victimPath = join(h.scratch, "result-symlink-victim-devin");
+  mkdirSync(outDir);
+  writeFileSync(victimPath, "protected\n");
+  const resultPath = join(outDir, "result.json");
+  symlinkSync(victimPath, resultPath);
+  const rejected = spawnSync(process.execPath, [
+    h.relayPath("devin"), "--brief", h.briefPath, "--cd", workDir, "--out-dir", outDir,
+  ], { env: h.baseEnv, encoding: "utf8" });
+  h.check("devin result symlink: rejects without replacing the link or target",
+    rejected.status === 2 && lstatSync(resultPath).isSymbolicLink() && readFileSync(victimPath, "utf8") === "protected\n");
+}
+// The installer's ~/.local/bin is only on a login shell's PATH, so an explicit path must
+// reach both the preflight and the dispatch — from the flag and from DEVIN_CLI.
+{
+  const missingPath = join(h.scratch, "missing-devin-override");
+  const devinShim = join(h.scratch, "shim", "devin");
+  // The shim itself needs node, dirname, and sh, but nothing that would resolve `devin`.
+  const pathless = { PATH: [dirname(process.execPath), "/usr/bin", "/bin"].join(":") };
+  const viaFlag = dispatch(h, "devin-path-flag", ["--devin-path", devinShim], pathless);
+  h.check("devin --devin-path: preflight and dispatch use the named executable without PATH",
+    viaFlag.run.status === 0 && viaFlag.captured.brief.includes("smoke brief"));
+  const viaEnv = dispatch(h, "devin-cli-env", [], { ...pathless, DEVIN_CLI: `./${relative(process.cwd(), devinShim)}` });
+  h.check("devin relative DEVIN_CLI: preflight and dispatch use the same executable",
+    viaEnv.run.status === 0 && viaEnv.captured.brief.includes("smoke brief"));
+  const flagWins = dispatch(h, "devin-path-wins", ["--devin-path", devinShim], { DEVIN_CLI: missingPath });
+  h.check("devin --devin-path: the flag wins over DEVIN_CLI", flagWins.run.status === 0);
+}
+// A trusted project fleet lane drives the relay's dials: readOnly maps to
+// --permission-mode normal and arms the tripwire.
+{
+  const workDir = h.freshRepo("work-lane-devin");
+  const outDir = join(h.scratch, "out-lane-devin");
+  const argsFile = join(h.scratch, "args-lane-devin");
+  const fleetFile = join(h.scratch, "fleet-devin.json");
+  writeFileSync(fleetFile, JSON.stringify({
+    version: "delegate-fleet.v1",
+    lanes: { "devin-review": { implementer: "devin", readOnly: true } },
+  }));
+  const setupDir = join(h.testDir, "..", "skills", "delegate-setup", "scripts");
+  const written = spawnSync(process.execPath, [
+    join(setupDir, "config.mjs"), "write", "--scope", "project", "--cwd", workDir, fleetFile,
+  ], { env: h.baseEnv, encoding: "utf8" });
+  h.check("devin lane: project fleet config is written and trusted", written.status === 0);
+  const run = spawnSync(process.execPath, [
+    h.relayPath("devin"), "--brief", h.briefPath, "--cd", workDir, "--out-dir", outDir,
+    "--lane", "devin-review",
+  ], { env: { ...h.baseEnv, SMOKE_MODE: "devin-success", SMOKE_ARGS_FILE: argsFile }, encoding: "utf8" });
+  const captured = existsSync(argsFile) ? JSON.parse(readFileSync(argsFile, "utf8")) : { args: [] };
+  const value = existsSync(join(outDir, "result.json")) ? h.result(outDir) : {};
+  h.check("devin lane: a readOnly lane drives --permission-mode normal and the tripwire",
+    run.status === 0 &&
+    h.pair(captured.args, "--permission-mode", "normal") &&
+    value.readOnly === true &&
+    value.readOnlyViolation === false &&
+    value.lane === "devin-review");
 }
 for (const scenario of [
   {
