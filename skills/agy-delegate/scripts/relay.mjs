@@ -36,24 +36,10 @@
  * still makes every tool ask; result.json records the `agentMode` and
  * `toolPermission` agy logged so a denial can be traced to its cause.
  *
- * `--read-only` composes both: `--sandbox --dangerously-skip-permissions`. That
- * pairing looks alarming and is deliberate — the sandbox is the enforcement and
- * the auto-approve only lets tools run *inside* it. Plan mode alone cannot do
- * the job: headless `--print` has no way to answer a permission prompt, so agy
- * auto-denies the first tool that needs one and the run returns nothing at all
- * ("a tool required the \"command\" permission that headless mode cannot prompt
- * for"). Verified on agy 1.1.28, macOS: under --sandbox, writes to the working
- * tree are overlaid and discarded, and every path outside the workspace fails
- * with EPERM for read *and* write.
- *
- * Two consequences worth knowing before choosing this lane:
- *   - The sandbox confines READS to the workspace too. A brief that cites an
- *     absolute path outside --cd cannot be followed; keep briefs self-contained
- *     or add the path with agy's own --add-dir.
- *   - Inside the workspace a write appears to succeed to the agent — it reads
- *     its own overlay back — and is then discarded. The tree is safe, but a
- *     confused run may report edits it did not make. Trust `touchedFiles`, not
- *     the agent's account of itself.
+ * `--read-only` passes `--sandbox --dangerously-skip-permissions` for headless
+ * review. The sandbox covers terminal commands. Antigravity's Edit tool can
+ * still modify workspace files. The Git tripwire reports observed changes
+ * after dispatch. Use a disposable working tree when edits must be contained.
  *
  * Usage:
  *   node relay.mjs --brief <file> [options]
@@ -70,12 +56,8 @@
  *   --resume-last           Continue the most recent Antigravity conversation; send only the delta brief.
  *   --conversation <id>     Continue a specific Antigravity conversation; send only the delta brief.
  *   --sandbox               Enable Antigravity's terminal sandbox for this run.
- *   --read-only             Review/diagnosis with no edits: runs under agy's sandbox with
- *                           tool approval auto-granted inside it (`--sandbox
- *                           --dangerously-skip-permissions`). Reads and writes are both
- *                           confined to the workspace. Mutually exclusive with
- *                           --dangerously-skip-permissions as a flag: that alone, without
- *                           the sandbox, is full access.
+ *   --read-only             Review under the terminal sandbox with tool approval enabled.
+ *                           Direct file tools can write. See readOnlyViolation after the run.
  *   --dangerously-skip-permissions
  *                           Auto-approve Antigravity tool permission requests. Use only with human approval.
  *                           Mutually exclusive with --read-only.
@@ -489,11 +471,7 @@ function buildArgv(opts, brief, run) {
   if (opts.model) argv.push("--model", opts.model);
   if (opts.effort) argv.push("--effort", opts.effort);
   if (opts.readOnly) {
-    // The sandbox is the enforcement; the auto-approve only lets tools run
-    // inside it. `--mode plan` was the old mapping and could not work headless:
-    // agy auto-denies any tool needing a permission prompt, so the first
-    // command ended the run with nothing returned. See the header for what the
-    // sandbox does and does not cover.
+    // Auto-approval lets headless terminal tools run under the sandbox.
     argv.push("--sandbox", "--dangerously-skip-permissions");
   } else {
     if (opts.sandbox) argv.push("--sandbox");
@@ -557,7 +535,7 @@ function parseModeFromLog(text) {
   }
   const modes = [...text.matchAll(/SetCycleMode called: ([A-Za-z-]+)/g)];
   return {
-    agentMode: modes.length ? modes[modes.length - 1][1] : "default",
+    agentMode: modes.length ? modes[modes.length - 1][1] : null,
     toolPermission: toolPermission ? toolPermission[1] : null,
   };
 }
@@ -567,7 +545,7 @@ function permissionDeniedError(tool, ids) {
   if (ids.toolPermission === "strict") {
     cause = " agy ran with toolPermission \"strict\", which makes every tool ask even in Auto mode.";
   } else if (ids.agentMode && ids.agentMode !== "auto") {
-    cause = ` agy ran in its "${ids.agentMode}" agent mode, not Auto (the relay requested Auto; Auto is gated by agy's own rollout, account type, and platform).`;
+    cause = ` agy ran in its "${ids.agentMode}" agent mode.`;
   }
   return `Antigravity auto-denied the ${tool} permission because headless --print cannot prompt.${cause} Add an allow-rule, or ask the human whether to re-dispatch with --dangerously-skip-permissions and treat that run as full access`;
 }

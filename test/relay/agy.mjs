@@ -57,12 +57,12 @@ export async function runAgy(h) {
     denied.value.stderrTail?.some((line) => line.includes("auto-denied")));
 
   const deniedDefault = run("permission-denied-default", "agy-permission-denied-default");
-  h.check("agy permission denial: a run that stayed in the default agent mode says so",
+  h.check("agy permission denial: a log without a mode change leaves the agent mode unknown",
     deniedDefault.result.status === 1 &&
     deniedDefault.value.status === "failed" &&
-    deniedDefault.value.agentMode === "default" &&
+    deniedDefault.value.agentMode === null &&
     deniedDefault.value.toolPermission === "request-review" &&
-    deniedDefault.value.error?.includes("\"default\" agent mode, not Auto"));
+    !deniedDefault.value.error?.includes("relay requested Auto"));
 
   const deniedStrict = run("permission-denied-strict", "agy-permission-denied-strict");
   h.check("agy permission denial: strict toolPermission is named as the cause even in Auto",

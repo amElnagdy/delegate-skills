@@ -70,7 +70,7 @@ below is this skill's installed directory - the folder containing this `SKILL.md
 node "<skill-dir>/scripts/relay.mjs" --brief brief.txt --cd /path/to/repo
 # choose a model label:                 add --model "<label from agy models>"
 # reasoning effort (low, medium, high): add --effort high
-# read-only (sandbox — no edits):       add --read-only
+# review (terminal sandbox and Git tripwire):       add --read-only
 # enable Antigravity terminal sandbox:  add --sandbox
 # resume the most recent conversation:  add --resume-last  (delta brief only)
 # see all options:                      node .../relay.mjs --help
@@ -128,9 +128,9 @@ call (rollout, account type, platform), and `toolPermission: strict` still makes
 denial then reports `agentMode` / `toolPermission` in `result.json` naming the cause. Use
 `--dangerously-skip-permissions` only when the human explicitly accepts that Antigravity may
 auto-approve tool permission requests. `--read-only` composes `--sandbox` with
-`--dangerously-skip-permissions`: the sandbox is the enforcement — writes inside the workspace
-are overlaid and discarded, and paths outside it fail with EPERM — while the auto-approve only
-lets tools run inside it. As a user-facing flag it stays mutually exclusive with
+`--dangerously-skip-permissions`. The terminal sandbox applies to shell commands. Antigravity's Edit tool can
+modify the working tree, and the relay checks for Git-visible changes after the run.
+Use a disposable working tree when changes must be contained. As a user-facing flag it stays mutually exclusive with
 `--dangerously-skip-permissions`, which alone (without the sandbox) is full access. Use
 `--sandbox` on its own when you want the terminal sandbox enabled for a write run.
 If headless `--print` auto-denies a write, the relay reports `status: "failed"` and exits non-zero.
