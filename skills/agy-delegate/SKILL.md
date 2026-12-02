@@ -40,7 +40,7 @@ Code; treat other orchestrators as designed-for, not yet proven.
 
 These checks do not prove that a headless write will be approved. In `--print` mode, Antigravity
 cannot prompt for a write permission and may auto-deny it. The relay detects that denial instead of
-reporting completion.
+reporting completion, and records the agent mode agy actually ran in (`agentMode` in `result.json`).
 
 ## Choose the implementer model
 
@@ -70,14 +70,15 @@ below is this skill's installed directory - the folder containing this `SKILL.md
 node "<skill-dir>/scripts/relay.mjs" --brief brief.txt --cd /path/to/repo
 # choose a model label:                 add --model "<label from agy models>"
 # reasoning effort (low, medium, high): add --effort high
-# read-only (sandbox — no edits):       add --read-only
+# review (terminal sandbox and Git tripwire):       add --read-only
 # enable Antigravity terminal sandbox:  add --sandbox
 # resume the most recent conversation:  add --resume-last  (delta brief only)
 # see all options:                      node .../relay.mjs --help
 ```
 
 The helper starts a fresh Antigravity project by default and passes `--add-dir <repo>` (the `--cd`
-path, absolute) so `agy` has an explicit workspace. It does **not** pass `--dangerously-skip-permissions` by default.
+path, absolute) so `agy` has an explicit workspace. A write run asks for agy's Auto agent mode for that
+session only (`--settings '{"agentMode":"auto"}'`); it does **not** pass `--dangerously-skip-permissions` by default.
 Mechanics, flags, and the `result.json` shape: [references/dispatch-and-poll.md](references/dispatch-and-poll.md).
 
 ### 3. Wait for completion
@@ -116,12 +117,20 @@ diff holds:
 
 ## Permission model
 
-Antigravity owns its own permission policy. The relay does not bypass it by default. Use
+Antigravity owns its own permission policy. The relay does not bypass it by default. A headless write
+run can only edit in agy's **Auto** agent mode: in the default mode every edit and shell command needs a
+prompt, which `--print` soft-denies, ending the turn with no edits. agy picks Auto only when no
+`agentMode` is saved, so a Default chosen in `/config` would silently block edits; the relay therefore
+requests Auto per session with `--settings '{"agentMode":"auto"}'` (merged, never saved). agy's own
+`--mode auto` is not used (print mode checks it before sign-in and falls back to the default mode), nor
+`--mode accept-edits` (it soft-denies the first shell command, even `ls`). Auto availability stays agy's
+call (rollout, account type, platform), and `toolPermission: strict` still makes every tool ask; a
+denial then reports `agentMode` / `toolPermission` in `result.json` naming the cause. Use
 `--dangerously-skip-permissions` only when the human explicitly accepts that Antigravity may
 auto-approve tool permission requests. `--read-only` composes `--sandbox` with
-`--dangerously-skip-permissions`: the sandbox is the enforcement — writes inside the workspace
-are overlaid and discarded, and paths outside it fail with EPERM — while the auto-approve only
-lets tools run inside it. As a user-facing flag it stays mutually exclusive with
+`--dangerously-skip-permissions`. The terminal sandbox applies to shell commands. Antigravity's Edit tool can
+modify the working tree, and the relay checks for Git-visible changes after the run.
+Use a disposable working tree when changes must be contained. As a user-facing flag it stays mutually exclusive with
 `--dangerously-skip-permissions`, which alone (without the sandbox) is full access. Use
 `--sandbox` on its own when you want the terminal sandbox enabled for a write run.
 If headless `--print` auto-denies a write, the relay reports `status: "failed"` and exits non-zero.
