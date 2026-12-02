@@ -431,6 +431,10 @@ function prepareRunDir(opts, brief) {
   const outDir =
     opts.outDir ||
     join(tmpdir(), "delegate-relay", `${basename(opts.cd) || "repo"}-${timestamp()}`);
+  // cmd.exe can expand variables inside quoted paths passed to the npm shim.
+  if (process.platform === "win32" && /[%!"]/.test(outDir)) {
+    fail("choose an --out-dir without percent signs, exclamation marks, or double quotes on Windows");
+  }
   mkdirSync(outDir, { recursive: true });
   const run = {
     startedAt,

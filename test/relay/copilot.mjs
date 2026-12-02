@@ -7,6 +7,14 @@ const RESUME_DIRECTIVE =
   "Execute the instructions in the referenced file, then report what you did. Do not just summarize the file: ";
 
 export async function runCopilot(h) {
+if (h.WIN) {
+  const outDir = join(h.scratch, "copilot-100%-complete");
+  const run = spawnSync(process.execPath, [h.relayPath("copilot"), "--brief", h.briefPath, "--out-dir", outDir], {
+    env: h.baseEnv, encoding: "utf8",
+  });
+  h.check("copilot refuses a Windows output path subject to shell expansion before creating artifacts",
+    run.status === 2 && run.stderr.includes("--out-dir") && !existsSync(outDir));
+}
 for (const scenario of [
   {
     name: "default",

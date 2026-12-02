@@ -36,7 +36,7 @@ node "<skill-dir>/scripts/relay.mjs" --brief brief.txt --cd /path/to/repo
 | `--resume-last` | Resume the most recent session (`--continue`). |
 | `--session <id>` | Resume a specific session (`--resume=<id>`). Mutually exclusive with `--resume-last`. |
 | `--timeout <dur>` | Relay watchdog (default: `30m`; h/m/s strings). Copilot has no timeout flag. |
-| `--out-dir <dir>` | Artifact directory (default: a fresh directory under the system temp dir). Passed to copilot as `--add-dir`. |
+| `--out-dir <dir>` | Artifact directory (default: a fresh directory under the system temp dir). Passed to copilot as `--add-dir`. On Windows choose a path without `%`, `!`, or double quotes so the shim receives the literal directory. |
 | `-h`, `--help` | Print the relay's header help. |
 
 The child cwd pins the workspace. Copilot reads files only under its cwd, the system temp dir, and
