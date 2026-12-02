@@ -429,7 +429,8 @@ Per skill — platform, CLI version, and what the run exercised:
   verified too: an `--effort` the model does not offer (mcode exit 2, no `exec.completed`) and an
   unavailable `--model` (exit 4, `execStatus: failed`) both report `status: failed` with the cause.
   Windows `mcode.cmd` shim launch is contract-tested only.
-- `devin-delegate` — Linux (WSL2), `devin` 3000.14.30821: **live edit run verified**. A relay dispatch
+- `devin-delegate` — Linux (WSL2), `devin` 3000.14.30821 and 3000.15.14: **live edit run verified** on
+  both (re-run after the CLI auto-updated). A relay dispatch
   against a throwaway git repository created the briefed file (`touchedFiles` reported it,
   `status: "completed"`, exit 0, a `sessionId` parsed from the ATIF `--export`), with `HEAD`
   untouched. A `--read-only` dispatch ordered to write a file was refused by `--permission-mode
