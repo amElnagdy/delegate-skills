@@ -27,7 +27,7 @@ node "<skill-dir>/scripts/relay.mjs" --brief brief.txt --cd /path/to/repo
 | --- | --- |
 | `--brief <file>` | Brief path. Omit it to read the brief from stdin. |
 | `--cd <dir>` | Working root and child process cwd (default: current directory). |
-| `--lane <name>` | Fleet lane from `delegate-setup` config. Applies that lane's dials; fails if the lane's `implementer` is not this relay. Explicit dial flags win. |
+| `--lane <name>` | Fleet lane from `delegate-setup` config. Applies that lane's dials; fails if the lane's `implementer` is not this relay. Explicit dial flags win. Per-orchestrator global fleets: export `DELEGATE_ORCHESTRATOR=<identity>` with the dispatch — the relay passes its environment to the fleet resolver, never guessing the identity from the implementer key, and an invalid or unconfigured selector exits 2 before the implementer starts. See the delegate-setup fleet schema. |
 | `--model <name>` | Cursor model for this run (default: your Cursor default, usually `auto`). Names come from `cursor-agent models`. |
 | `--read-only` | Run in Cursor's plan mode: read-only analysis, no edits, no `--force`. |
 | `--sandbox <mode>` | Override Cursor's sandbox for this dispatch: `enabled` or `disabled`. |
@@ -102,7 +102,7 @@ A pre-run usage error exits 2 and writes no result. A missing `cursor-agent` exi
   message is in `finalMessage`. An unknown `--model` name fails fast — re-check against
   `cursor-agent models`.
 - **A version-preflight failure:** the relay writes `failed` with the probe's exit code, or `timeout`
-  with exit 124 when the probe exceeds the smaller of the run watchdog and 10 seconds. Cursor is not
+  with exit 124 when the probe exceeds the smaller of the run watchdog and 60 seconds. Cursor is not
   dispatched.
 - **`status: "aborted"`:** the relay itself was killed (its parent's timeout, a stopped task, a
   closed terminal) and forwarded the kill to cursor-agent. The result is written before the relay

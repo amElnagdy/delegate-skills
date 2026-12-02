@@ -31,7 +31,7 @@ Options:
 | --- | --- |
 | `--brief <file>` | The brief. Omit it to read the brief from stdin (`node relay.mjs … < brief.txt`). |
 | `--cd <dir>` | Working root for OpenCode (default: current directory). |
-| `--lane <name>` | Fleet lane from `delegate-setup` config. Applies that lane's dials; fails if the lane's `implementer` is not this relay. Explicit dial flags win. |
+| `--lane <name>` | Fleet lane from `delegate-setup` config. Applies that lane's dials; fails if the lane's `implementer` is not this relay. Explicit dial flags win. Per-orchestrator global fleets: export `DELEGATE_ORCHESTRATOR=<identity>` with the dispatch — the relay passes its environment to the fleet resolver, never guessing the identity from the implementer key, and an invalid or unconfigured selector exits 2 before the implementer starts. See the delegate-setup fleet schema. |
 | `--model <name>` | Model as `provider/model`, or `provider/model#variant` on opencode 2.x. **Required on a fresh run** — OpenCode has no safe default (a bare `opencode run` errors); a resumed run inherits its session's model. |
 | `--agent <name>` | OpenCode agent (default: `build`, write-capable). |
 | `--read-only` | Shortcut for `--agent plan` — review/diagnosis with no edits. |
@@ -39,7 +39,8 @@ Options:
 | `--no-auto` | The relay passes `opencode`'s `--auto` (auto-approve permissions) **by default** so a headless run doesn't hang on a prompt; `--no-auto` drops it and honors the agent's own permission config instead. A `--read-only`/`plan` run never gets `--auto`, so it can't be auto-approved into edits. |
 | `--resume-last` | Continue the most recent OpenCode session; send only the delta brief (see review-and-land). |
 | `--session <id>` | Continue a specific session id (`ses_…`); send only the delta brief. |
-| `--pure` | Run OpenCode without external plugins (cleaner event stream). Version-gated: 1.x only — opencode 2.x dropped the flag from `run` with no replacement, so the relay rejects `--pure` there (usage error) after probing the version. |
+| `--pure` | Run OpenCode without external plugins (cleaner event stream). Version-gated: 1.x only — opencode 2.x dropped the flag from `run`, so the relay rejects `--pure` there (usage error) after probing the version; use `--isolated` on 2.x. |
+| `--isolated` | Run without the user's global config or the project's: the relay adds `--standalone` (a private server, not the shared background service, which loads plugins and config from its own environment) and points `OPENCODE_CONFIG_DIR` at a fresh empty temp dir, with `OPENCODE_DISABLE_PROJECT_CONFIG=1` and `OPENCODE_DISABLE_CLAUDE_CODE=1`; inherited `OPENCODE_CONFIG`, `OPENCODE_CONFIG_CONTENT` and `OPENCODE_CONFIG_PROJECT_DISABLE` are dropped. User plugins (memory plugins included), the global `opencode.json` and `AGENTS.md`, project `.opencode/` and `.claude` skills stay out; the login (data dir) is kept. Skills in `~/.agents/skills` are still discovered: OpenCode reads them from the home directory and 2.x has no switch for them. Providers defined only in the user's `opencode.json` are not available, so name a model the login covers. Use it for read-only reviews of code you don't trust. Version-gated: 2.x only. `result.json` records `isolated`. |
 | `--timeout <dur>` | Relay-side watchdog (e.g. `30m`, `2h`); on expiry the child is killed and `result.json` gets `status: "timeout"`. Off by default. |
 | `--stall-timeout <dur>` | Opt-in stall watchdog (e.g. `15m`): if `opencode` writes nothing to stdout or stderr for this long it is killed and `result.json` gets `status: "stalled"`. Off by default. OpenCode's JSON stream reports a tool call only once it completes, so the clock cannot pause while a command runs — set it longer than your slowest silent command (a full test run, a build). |
 | `--out-dir <dir>` | Where artifacts go (default: a fresh dir under the system temp dir). |
@@ -97,7 +98,7 @@ process has exited and `result.json` is written — not when a status line says 
 - **`status: opencode_unavailable` (exit 127):** `opencode` isn't on PATH or isn't found. Install
   (`npm i -g opencode-ai`) and `opencode auth login`, then re-dispatch.
 - **an `error` mentioning `version preflight` (`failed`, or `timeout` at exit 124):** the bounded
-  `opencode --version` probe exited non-zero or hung past its cap (10s, or `--timeout` when shorter),
+  `opencode --version` probe exited non-zero or hung past its cap (60s, or `--timeout` when shorter),
   so opencode was never dispatched; only the relay's own artifacts may already exist under
   `--out-dir`. Check the install by running `opencode --version` yourself.
 - **`status: failed`:** read `result.json`'s `stderrTail` and the tail of `eventsPath` for the cause.
