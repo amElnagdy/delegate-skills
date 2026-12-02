@@ -48,6 +48,39 @@ if (versionProbe && process.env.SMOKE_MODE === "grok-spawn-error" && process.pla
   console.log(fakeVersion);
   process.exit(0);
 }
+// cursor stall-watchdog modes: emit Cursor-shaped stream-json, then misbehave or finish.
+//   cursor-stall      init, then silent forever without exiting (the observed live hang)
+//   cursor-slow-tool  a tool call that stays in flight longer than --stall-timeout, then completes
+//   cursor-steady     keeps emitting thinking deltas past --stall-timeout, then completes
+if (["cursor-stall", "cursor-delayed-shutdown", "cursor-slow-tool", "cursor-steady"].includes(process.env.SMOKE_MODE)) {
+  const emit = (event) => console.log(JSON.stringify({ session_id: "cursor-stall-session", ...event }));
+  const finish = () => {
+    emit({ type: "result", subtype: "success", is_error: false, result: "fake cursor finished" });
+    process.exit(0);
+  };
+  process.stdin.resume();
+  process.stdin.on("end", () => {
+    emit({ type: "system", subtype: "init", model: "fake", permissionMode: "default" });
+    const mode = process.env.SMOKE_MODE;
+    if (mode === "cursor-delayed-shutdown") {
+      process.once("SIGTERM", () => setTimeout(() => process.exit(0), 2500));
+      setInterval(() => {}, 1000);
+    } else if (mode === "cursor-stall") {
+      emit({ type: "thinking", subtype: "completed" });
+      setInterval(() => {}, 1000);
+    } else if (mode === "cursor-slow-tool") {
+      emit({ type: "tool_call", subtype: "started", call_id: "tool-1" });
+      setTimeout(() => {
+        emit({ type: "tool_call", subtype: "completed", call_id: "tool-1" });
+        finish();
+      }, 2500);
+    } else {
+      const tick = setInterval(() => emit({ type: "thinking", subtype: "delta", text: "." }), 200);
+      setTimeout(() => { clearInterval(tick); finish(); }, 2500);
+    }
+  });
+  return;
+}
 if (process.env.SMOKE_MODE === "capture") {
   fs.writeFileSync(process.env.SMOKE_ARGS_FILE, JSON.stringify(args));
   if (process.env.SMOKE_ENV_FILE) fs.writeFileSync(process.env.SMOKE_ENV_FILE, JSON.stringify(capturedEnv()));
@@ -107,6 +140,13 @@ if (process.env.SMOKE_MODE === "orphan-holds-stdio") {
   }
   process.exit(0);
 }
+if (process.env.SMOKE_MODE === "muse-stderr-flood") {
+  // Many small lines, each written synchronously: the total exceeds the relay's
+  // 64 KiB tail window many times over without relying on one huge pipe write.
+  for (let i = 1; i <= 20000; i += 1) fs.writeSync(2, `diagnostic ${i}\n`);
+  fs.writeSync(2, "fatal: last diagnostic\n");
+  process.exit(7);
+}
 if (process.env.SMOKE_MODE === "codex-stderr-long-line") {
   // The 64 KiB suffix starts inside a four-byte character.
   fs.writeSync(2, "🐎".repeat(20000) + "fin");
@@ -158,6 +198,16 @@ if (process.env.SMOKE_MODE === "agy-permission-denied") {
   console.error('jetski: no output produced — a tool required the "write_file" permission that headless\nmode cannot prompt for, so it was auto-denied. Add an allow-rule under permissions.allow\nin settings.json (e.g. write_file(<target>)). Alternatively, re-run with\n--dangerously-skip-permissions to auto-approve all tools.');
   process.exit(0);
 }
+if (process.env.SMOKE_MODE?.startsWith("agy-abandoned-background")) {
+  if (process.env.SMOKE_MODE === "agy-abandoned-background-edit") {
+    fs.appendFileSync(process.env.SMOKE_EDIT_FILE, "dispatch edit\n");
+  }
+  console.log("Waiting for the test run to finish.");
+  console.error(process.env.SMOKE_MODE === "agy-abandoned-background-uppercase"
+    ? "Terminating 2 Background Task(s) on Exit"
+    : "terminating 1 background task(s) on exit");
+  process.exit(0);
+}
 if (process.env.SMOKE_MODE === "agy-analysis") {
   if (process.env.SMOKE_ARGS_FILE) fs.writeFileSync(process.env.SMOKE_ARGS_FILE, JSON.stringify(args));
   const logAt = args.indexOf("--log-file");
@@ -170,6 +220,31 @@ if (process.env.SMOKE_MODE === "agy-silent-edit") {
   process.exit(0);
 }
 if (process.env.SMOKE_MODE === "agy-silent-noop") process.exit(0);
+// agy-stall: one generation call, then only reconnect handshakes - the log keeps growing but
+// no model request follows. agy-streaming: generation calls keep coming, each marker written in
+// two halves so the relay's log watch must join a marker split across reads.
+if (process.env.SMOKE_MODE === "agy-stall" || process.env.SMOKE_MODE === "agy-streaming") {
+  const logAt = args.indexOf("--log-file");
+  const log = (text) => { if (logAt !== -1) fs.appendFileSync(args[logAt + 1], text); };
+  log("I0816 streamGenerateContent\n");
+  // #89's shape: the edits land, then the stream dies before the run can finish.
+  if (process.env.SMOKE_EDIT_FILE) fs.appendFileSync(process.env.SMOKE_EDIT_FILE, "dispatch edit\n");
+  if (process.env.SMOKE_MODE === "agy-stall") {
+    setInterval(() => log("I0816 fetchAvailableModels\n"), 100);
+  } else {
+    let ticks = 0;
+    const stream = setInterval(() => {
+      ticks += 1;
+      log(ticks % 2 ? "I0816 streamGenerate" : "Content\n");
+      if (ticks >= 24) {
+        clearInterval(stream);
+        console.log("fake agy streamed to completion");
+        process.exit(0);
+      }
+    }, 125);
+  }
+  return;
+}
 if (process.env.SMOKE_MODE === "zcode-success") {
   fs.writeFileSync(process.env.SMOKE_ARGS_FILE, JSON.stringify(args));
   // ZCode's bundled AI SDK prints this banner with console.info — i.e. on stdout,
@@ -374,6 +449,44 @@ if (["omp-success", "omp-error"].includes(process.env.SMOKE_MODE)) {
     // The real CLI exits 0 for a clean run even when the task did not finish.
     process.exit(0);
   });
+} else if ([
+  "mcode-success",
+  "mcode-limit",
+  "mcode-no-completion",
+  "mcode-read-only-clean",
+  "mcode-read-only-append",
+].includes(process.env.SMOKE_MODE)) {
+  let brief = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (chunk) => { brief += chunk; });
+  process.stdin.on("end", () => {
+    const mode = process.env.SMOKE_MODE;
+    if (mode === "mcode-read-only-append") {
+      fs.appendFileSync(process.env.SMOKE_APPEND_FILE ?? "already-dirty.txt", "appended by fake mcode\n");
+    }
+    if (process.env.SMOKE_ARGS_FILE) fs.writeFileSync(process.env.SMOKE_ARGS_FILE, JSON.stringify({ args, brief, cwd: process.cwd() }));
+    // Every mcode event carries schemaVersion, runId, and sessionId, as the real CLI's do.
+    const base = { schemaVersion: 1, runId: "exec_turn_fake", sessionId: "mvs_fake-session", turnId: "turn_fake" };
+    const emit = (value) => console.log(JSON.stringify({ ...base, ...value }));
+    emit({ type: "exec.started" });
+    emit({ type: "item.completed", item: { id: "m1:message", type: "agent_message", content: "fake mcode streamed report" } });
+    if (mode === "mcode-no-completion") process.exit(0);
+    const limited = mode === "mcode-limit";
+    emit({
+      type: "exec.completed",
+      result: {
+        ...base,
+        type: "exec.result",
+        status: limited ? "limit_exceeded" : "succeeded",
+        ...(limited ? {} : { output: "fake mcode completed" }),
+        model: { providerId: "minimax", modelId: "Fake-Model", variant: "thinking" },
+        usage: { inputTokens: 7, outputTokens: 2, totalTokens: 9 },
+        durationMs: 42,
+      },
+    });
+    // The real CLI exits 7 at the step limit.
+    process.exit(limited ? 7 : 0);
+  });
 } else if (process.env.SMOKE_MODE === "copilot-success") {
   fs.writeFileSync(process.env.SMOKE_ARGS_FILE, JSON.stringify(args));
   console.log(JSON.stringify({ type: "assistant.message", data: { content: "working" }, ephemeral: false }));
@@ -469,6 +582,20 @@ if (["omp-success", "omp-error"].includes(process.env.SMOKE_MODE)) {
     emit({ type: "step_finish", sessionID: sid, part: { type: "step-finish", cost: 0.0025 } });
     process.exit(0);
   });
+} else if (["muse-success", "muse-unfinished"].includes(process.env.SMOKE_MODE)) {
+  if (process.env.SMOKE_ARGS_FILE) fs.writeFileSync(process.env.SMOKE_ARGS_FILE, JSON.stringify(args));
+  console.log(JSON.stringify({
+    payload_type: "session.run.linked",
+    stream: { kind: "session", id: "01a06628-aaaa-bbbb-cccc-ddddeeeeffff" },
+    payload: {},
+  }));
+  if (process.env.SMOKE_MODE === "muse-success") {
+    console.log(JSON.stringify({
+      payload_type: "run.terminal.completed",
+      payload: { kind: "run_terminal", terminal: "completed", text: "fake muse completed" },
+    }));
+  }
+  process.exit(0);
 } else {
   process.stdin.resume();
   const grandProgram = process.env.SMOKE_GRAND_IGNORES_SIGTERM

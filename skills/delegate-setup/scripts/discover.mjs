@@ -129,6 +129,17 @@ function resolveLaunch(impl) {
     }
     return null;
   }
+  if (impl.key === "mcode" && process.env.MCODE_CLI) {
+    const configured = process.env.MCODE_CLI;
+    if (process.platform === "win32" && !isAbsolute(configured)) return null;
+    const command = /[\\/]/.test(configured) ? resolve(configured) : resolveBinary(configured);
+    try {
+      if (command && statSync(command).isFile()) return { path: command, command, prefixArgs: [] };
+    } catch {
+      // report it missing below
+    }
+    return null;
+  }
   if (process.platform === "win32" && impl.key === "commandcode") {
     const command = resolveBinary("cmdc");
     return command ? { path: command, command, prefixArgs: [] } : null;
@@ -386,7 +397,8 @@ function readEntries(dir) {
 function probeUsage(impl) {
   const probe = impl.usageProbe;
   if (!probe) return null;
-  const base = (probe.envDir && process.env[probe.envDir]) || join(homedir(), probe.homeSubdir);
+  const envDir = probe.envDir && process.env[probe.envDir];
+  const base = envDir ? join(envDir, probe.envSubdir || "") : join(homedir(), probe.homeSubdir);
   try {
     if (!statSync(base).isDirectory()) return null;
   } catch {
