@@ -975,6 +975,9 @@ if (observation === "models") {
       writeProjectFeature.status === 0 && projectWinner?.source === "project" &&
         projectWinner?.dials?.effort === "high" && projectWinner?.dials?.model === undefined,
     );
+    const projectWithoutSelector = parseOutput(agentLaneResolve({ DELEGATE_ORCHESTRATOR: "" }, ["--implementer", "claude"]));
+    h.check("trusted project lane resolves without a global agent selector",
+      projectWithoutSelector?.source === "project" && projectWithoutSelector?.dials?.effort === "high");
     // Restore a pristine project scope and the shared-only global map for the rest
     // of the fleet suite.
     rmSync(join(cfgRepo, ".delegate", "config.json"), { force: true });

@@ -64,13 +64,13 @@ export function resolveLaneForRelay(cwd, laneName, implementerKey, agentIdentity
     throw new Error(`unknown implementer ${JSON.stringify(implementerKey)}`);
   }
   const effective = loadEffective(cwd, agentIdentity);
-  if (agentIdentity === null && !explicitShared) {
+  const entry = Object.hasOwn(effective.lanes, laneName) ? effective.lanes[laneName] : null;
+  if (agentIdentity === null && !explicitShared && entry?.source !== "project") {
     const owners = effective.agentLaneOwners?.[laneName];
     if (owners?.length) {
       throw new Error(`fleet lane ${JSON.stringify(laneName)} differs by orchestrator (${owners.join(", ")}); set DELEGATE_ORCHESTRATOR to an identity, or __shared__ to deliberately use the shared lane`);
     }
   }
-  const entry = Object.hasOwn(effective.lanes, laneName) ? effective.lanes[laneName] : null;
   if (!entry) {
     // Without a selector, per-orchestrator-only lanes are invisible; say which
     // seat has them when the lane name exists only inside `agents` fleets.
