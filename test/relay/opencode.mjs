@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { basename, join } from "node:path";
 
 export async function runOpencode(h) {
@@ -468,6 +468,58 @@ export async function runOpencode(h) {
       .every((key) => isolatedCapture.opencodeEnv && !(key in isolatedCapture.opencodeEnv)));
   h.check("opencode 2.x --isolated: recorded in result.json",
     JSON.parse(readFileSync(join(isolatedOutDir, "result.json"), "utf8")).isolated === true);
+
+  // 2.x --keep-plugin: named plugin files (a custom provider, say) are copied into the isolated root.
+  const keepDir = join(h.scratch, "keep-plugins");
+  mkdirSync(join(keepDir, "other"), { recursive: true });
+  const providerPlugin = join(keepDir, "provider.js");
+  const extraPlugin = join(keepDir, "other", "extra.ts");
+  writeFileSync(providerPlugin, "export default { id: 'provider' };\n");
+  writeFileSync(extraPlugin, "export default { id: 'extra' };\n");
+  const runKeep = (name, extraArgs, version = "opencode v2.0.32") => {
+    const argsFile = join(h.scratch, `args-opencode-${name}`);
+    const outDir = join(h.scratch, `out-opencode-${name}`);
+    const run = spawnSync(process.execPath, [
+      h.relayPath("opencode"), "--brief", h.briefPath, "--cd", workDir, "--out-dir", outDir,
+      "--model", "fake/model", "--read-only", ...extraArgs,
+    ], { env: { ...h.baseEnv, SMOKE_MODE: "opencode-success", SMOKE_ARGS_FILE: argsFile, SMOKE_VERSION: version }, encoding: "utf8" });
+    const capture = existsSync(argsFile) ? JSON.parse(readFileSync(argsFile, "utf8")) : null;
+    return { run, capture, outDir };
+  };
+  const kept = runKeep("v2-keep-plugin", ["--isolated", "--keep-plugin", providerPlugin, "--keep-plugin", extraPlugin]);
+  h.check("opencode 2.x --keep-plugin: still a private server",
+    kept.run.status === 0 && kept.capture?.args.includes("--standalone"));
+  h.check("opencode 2.x --keep-plugin: only the named plugins reach the isolated root",
+    JSON.stringify(kept.capture?.configPlugins) === JSON.stringify({
+      "extra.ts": "export default { id: 'extra' };\n",
+      "provider.js": "export default { id: 'provider' };\n",
+    }));
+  h.check("opencode 2.x --keep-plugin: recorded in result.json",
+    JSON.stringify(JSON.parse(readFileSync(join(kept.outDir, "result.json"), "utf8")).keptPlugins) === JSON.stringify([providerPlugin, extraPlugin]));
+  h.check("opencode 2.x --isolated alone keeps no plugins",
+    isolatedCapture.configPlugins === null &&
+    JSON.stringify(JSON.parse(readFileSync(join(isolatedOutDir, "result.json"), "utf8")).keptPlugins) === "[]");
+  for (const [name, args, pattern] of [
+    ["keep-plugin-no-isolated", ["--keep-plugin", providerPlugin], /--keep-plugin needs --isolated/],
+    ["keep-plugin-relative", ["--isolated", "--keep-plugin", "provider.js"], /absolute path/],
+    ["keep-plugin-extension", ["--isolated", "--keep-plugin", join(keepDir, "provider.json")], /\.js or \.ts/],
+    ["keep-plugin-mjs", ["--isolated", "--keep-plugin", join(keepDir, "provider.mjs")], /OpenCode loads no other/],
+    ["keep-plugin-missing", ["--isolated", "--keep-plugin", join(keepDir, "missing.js")], /not a readable regular file/],
+    ["keep-plugin-directory", ["--isolated", "--keep-plugin", join(keepDir, "other.js")], /not a readable regular file/],
+    ...(process.getuid?.() === 0 ? [] : [["keep-plugin-unreadable", ["--isolated", "--keep-plugin", join(keepDir, "unreadable.js")], /not a readable regular file/]]),
+    ["keep-plugin-duplicate", ["--isolated", "--keep-plugin", providerPlugin, "--keep-plugin", join(keepDir, "other", "provider.js")], /two files called provider\.js/],
+    ["keep-plugin-case-duplicate", ["--isolated", "--keep-plugin", providerPlugin, "--keep-plugin", join(keepDir, "other", "Provider.js")], /two files called Provider\.js/],
+  ]) {
+    if (name === "keep-plugin-directory") mkdirSync(join(keepDir, "other.js"), { recursive: true });
+    if (name === "keep-plugin-unreadable") { writeFileSync(join(keepDir, "unreadable.js"), ""); chmodSync(join(keepDir, "unreadable.js"), 0o000); }
+    if (name === "keep-plugin-duplicate") writeFileSync(join(keepDir, "other", "provider.js"), "");
+    if (name === "keep-plugin-case-duplicate") writeFileSync(join(keepDir, "other", "Provider.js"), "");
+    const bad = runKeep(name, args);
+    h.check(`opencode --keep-plugin usage error: ${name}`, bad.run.status === 2 && pattern.test(bad.run.stderr) && bad.capture === null);
+  }
+  const keep1 = runKeep("v1-keep-plugin", ["--isolated", "--keep-plugin", providerPlugin], "1.18.30");
+  h.check("opencode 1.x --keep-plugin is a usage error and never dispatched",
+    keep1.run.status === 2 && /--isolated needs opencode 2\.x/.test(keep1.run.stderr) && keep1.capture === null);
 
   // 1.x has no --standalone, and its OPENCODE_CONFIG_DIR only adds a config root.
   const isolated1ArgsFile = join(h.scratch, "args-opencode-v1-isolated");
