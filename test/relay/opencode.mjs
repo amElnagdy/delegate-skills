@@ -506,7 +506,8 @@ export async function runOpencode(h) {
     ["keep-plugin-mjs", ["--isolated", "--keep-plugin", join(keepDir, "provider.mjs")], /OpenCode loads no other/],
     ["keep-plugin-missing", ["--isolated", "--keep-plugin", join(keepDir, "missing.js")], /not a readable regular file/],
     ["keep-plugin-directory", ["--isolated", "--keep-plugin", join(keepDir, "other.js")], /not a readable regular file/],
-    ...(process.getuid?.() === 0 ? [] : [["keep-plugin-unreadable", ["--isolated", "--keep-plugin", join(keepDir, "unreadable.js")], /not a readable regular file/]]),
+    // chmod 000 makes a file unreadable only on POSIX, and never for root.
+    ...(process.platform === "win32" || process.getuid?.() === 0 ? [] : [["keep-plugin-unreadable", ["--isolated", "--keep-plugin", join(keepDir, "unreadable.js")], /not a readable regular file/]]),
     ["keep-plugin-duplicate", ["--isolated", "--keep-plugin", providerPlugin, "--keep-plugin", join(keepDir, "other", "provider.js")], /two files called provider\.js/],
     ["keep-plugin-case-duplicate", ["--isolated", "--keep-plugin", providerPlugin, "--keep-plugin", join(keepDir, "other", "Provider.js")], /two files called Provider\.js/],
   ]) {
