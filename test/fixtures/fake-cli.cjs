@@ -525,7 +525,7 @@ if (["omp-success", "omp-error"].includes(process.env.SMOKE_MODE)) {
         subtype: "init",
         session_id: "cursor-session-1",
         model: "claude-opus-4-8[context=1m,effort=high,fast=false]",
-        permissionMode: args.includes("plan") ? "plan" : "default",
+        permissionMode: args.includes("ask") ? "ask" : args.includes("plan") ? "plan" : "default",
       }));
       console.log(JSON.stringify({
         type: "result",
