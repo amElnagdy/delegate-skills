@@ -623,6 +623,22 @@ if (["omp-success", "omp-error"].includes(process.env.SMOKE_MODE)) {
     emit({ type: "step_finish", sessionID: sid, part: { type: "step-finish", cost: 0.0025 } });
     process.exit(0);
   });
+} else if (["opencode-v2-tool-run", "opencode-v2-text-only"].includes(process.env.SMOKE_MODE)) {
+  // opencode 2.x event shapes (#147): the final step has no step_finish. A run with one tool
+  // call emits two step_start events but one step_finish; a tool-free run emits only text.
+  const sid = "ses_smoke_opencode_v2";
+  const emit = (value) => fs.writeSync(1, `${JSON.stringify(value)}\n`);
+  process.stdin.resume();
+  process.stdin.on("end", () => {
+    if (process.env.SMOKE_MODE === "opencode-v2-tool-run") {
+      emit({ type: "step_start", sessionID: sid, part: { type: "step-start" } });
+      emit({ type: "tool_use", sessionID: sid, part: { type: "tool", tool: "read" } });
+      emit({ type: "step_finish", sessionID: sid, part: { type: "step-finish", cost: 0.001 } });
+      emit({ type: "step_start", sessionID: sid, part: { type: "step-start" } });
+    }
+    emit({ type: "text", sessionID: sid, part: { id: "prt_1", type: "text", text: "pong" } });
+    process.exit(0);
+  });
 } else if (["muse-success", "muse-unfinished"].includes(process.env.SMOKE_MODE)) {
   if (process.env.SMOKE_ARGS_FILE) fs.writeFileSync(process.env.SMOKE_ARGS_FILE, JSON.stringify(args));
   console.log(JSON.stringify({
