@@ -65,18 +65,18 @@ export async function runCursor(h) {
     ? JSON.parse(readFileSync(captureFile, "utf8"))
     : { args: [] };
   const value = existsSync(join(outDir, "result.json")) ? h.result(outDir) : {};
-  h.check("cursor read-only: plan mode resumes latest without force",
+  h.check("cursor read-only: ask mode resumes latest without force",
     run.status === 0 &&
     JSON.stringify(capture.args) === JSON.stringify([
       "--print", "--output-format", "stream-json", "--trust",
-      "--mode", "plan",
+      "--mode", "ask",
       "--sandbox", "enabled",
       "--continue",
     ]) &&
     value.readOnly === true &&
     value.force === false &&
     value.sandbox === "enabled" &&
-    value.permissionMode === "plan");
+    value.permissionMode === "ask");
   h.check("cursor read-only: no unreliable porcelain tripwire is published",
     !Object.prototype.hasOwnProperty.call(value, "readOnlyViolation"));
 }
