@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const RELAYS = ["claude", "cline", "codex", "opencode", "agy", "grok", "kimi", "muse", "qoder", "vibe", "cursor", "pi", "omp", "aider", "copilot", "warp", "zcode", "commandcode", "mcode"];
+const RELAYS = ["claude", "cline", "codex", "opencode", "agy", "grok", "kimi", "muse", "qoder", "vibe", "cursor", "pi", "omp", "aider", "copilot", "warp", "zcode", "commandcode", "mcode", "codeneter"];
 const READ_ONLY_TRIPWIRE_RELAYS = ["claude", "grok", "zcode", "commandcode", "mcode"];
 const SYMBOLS = [
   ["MAX_TIMER_MS", "const", RELAYS],
@@ -16,8 +16,9 @@ const SYMBOLS = [
   ["gitRepoRoot", "function", READ_ONLY_TRIPWIRE_RELAYS],
   ["gitStatusEntries", "function", READ_ONLY_TRIPWIRE_RELAYS],
   ["dirtyPaths", "function", READ_ONLY_TRIPWIRE_RELAYS],
-  ["canonicalFilePath", "function", READ_ONLY_TRIPWIRE_RELAYS],
-  ["asciiFold", "function", READ_ONLY_TRIPWIRE_RELAYS],
+  // codeneter has no read-only tripwire but uses these two to refuse a case-aliased --out-dir artifact.
+  ["canonicalFilePath", "function", [...READ_ONLY_TRIPWIRE_RELAYS, "codeneter"]],
+  ["asciiFold", "function", [...READ_ONLY_TRIPWIRE_RELAYS, "codeneter"]],
   ["gitPathKey", "function", READ_ONLY_TRIPWIRE_RELAYS],
   ["gitPathIsExcluded", "function", READ_ONLY_TRIPWIRE_RELAYS],
   ["gitTripwireState", "function", READ_ONLY_TRIPWIRE_RELAYS],
@@ -27,7 +28,7 @@ const SYMBOLS = [
   ["fingerprintDirtyPaths", "function", READ_ONLY_TRIPWIRE_RELAYS],
   ["changedDirtyPaths", "function", READ_ONLY_TRIPWIRE_RELAYS],
   ["readOnlyVerdict", "function", READ_ONLY_TRIPWIRE_RELAYS],
-  ["MAX_BUFFERED_CHARS", "const", ["claude", "cline", "copilot", "cursor", "grok", "kimi", "muse", "opencode", "pi", "omp", "qoder", "vibe", "warp", "zcode", "commandcode", "mcode"]],
+  ["MAX_BUFFERED_CHARS", "const", ["claude", "cline", "copilot", "cursor", "grok", "kimi", "muse", "opencode", "pi", "omp", "qoder", "vibe", "warp", "zcode", "commandcode", "mcode", "codeneter"]],
   ["makeLineScanner", "function", ["vibe", "copilot", "muse"]],
   ["makeEventScanner", "function", ["claude", "cline", "cursor", "grok", "kimi", "opencode", "pi", "omp", "qoder", "warp"]],
 ];

@@ -222,6 +222,11 @@ function validateLane(name, lane, label) {
       return `${label}: lane ${name}.model must be provider/model (e.g. opencode/grok)`;
     }
   }
+  // CodeNeter selects effort as part of the model (<id>?effort=<level>), and its relay
+  // refuses effort without a model; refuse that lane here, not at dispatch.
+  if (impl.key === "codeneter" && typeof lane.effort === "string" && typeof lane.model !== "string") {
+    return `${label}: lane ${name}: codeneter effort requires model (the relay sends <id>?effort=<level>)`;
+  }
   const autonomyError = validateAutonomyConsistency(impl.key, lane, name, label);
   if (autonomyError) return autonomyError;
   return null;
@@ -288,7 +293,7 @@ function validateDialValue(implementer, field, value, laneName, label) {
       return `${label}: lane ${laneName}.effort must be one of: ${MUSE_EFFORT.join(", ")}`;
     }
     if (
-      (implementer === "codex" || implementer === "grok" || implementer === "commandcode" || implementer === "mcode") &&
+      (implementer === "codex" || implementer === "grok" || implementer === "commandcode" || implementer === "mcode" || implementer === "codeneter") &&
       !/^[a-z][a-z0-9-]*$/i.test(value)
     ) {
       return `${label}: lane ${laneName}.effort must be a bare token`;
