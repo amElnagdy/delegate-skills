@@ -132,6 +132,30 @@ export async function runOpencode(h) {
       value.opencodeVersion === "opencode v2.0.11");
   }
 
+  // opencode 2.x leaves the final step without a step_finish (#147). The sum of the steps that
+  // did finish is partial, so cost is unknown (null), not an undercount; a tool-free run, which
+  // reports no step at all, stays null too. The fully closed stream above still sums to 0.0035.
+  for (const mode of ["opencode-v2-tool-run", "opencode-v2-text-only"]) {
+    const outDir = join(h.scratch, `out-${mode}`);
+    const run = spawnSync(process.execPath, [
+      h.relayPath("opencode"),
+      "--brief", h.briefPath,
+      "--cd", workDir,
+      "--out-dir", outDir,
+      "--model", "fake/model",
+    ], {
+      env: { ...h.baseEnv, SMOKE_MODE: mode, SMOKE_VERSION: "opencode v2.0.20" },
+      encoding: "utf8",
+    });
+    const value = existsSync(join(outDir, "result.json")) ? h.result(outDir) : {};
+    h.check(`${mode}: an unfinished final step leaves cost unknown, not partial`,
+      run.status === 0 &&
+      value.status === "completed" &&
+      value.sessionId === "ses_smoke_opencode_v2" &&
+      value.finalMessage === "pong" &&
+      value.cost === null);
+  }
+
   // Model only: no # join, no --variant anywhere.
   const modelOutDir = join(h.scratch, "out-opencode-model-only");
   const modelArgsFile = join(h.scratch, "args-opencode-model-only");
