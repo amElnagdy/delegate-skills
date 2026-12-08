@@ -126,6 +126,7 @@ later-edited project config fails closed until it is reviewed and written again 
 | `copilot` | copilot-delegate | `copilot` | model, effort, timeout, readOnly |
 | `warp` | warp-delegate | `oz` | model, timeout |
 | `zcode` | zcode-delegate | `zcode` | permissionMode, timeout, readOnly |
+| `devin` | devin-delegate | `devin` | model, permissionMode, timeout, readOnly |
 
 ZCode carries its `--mode` as `permissionMode`, and only `plan` and `yolo` are accepted: ZCode also
 documents `build` and `edit`, but a headless run has no permission client, so those two block every
@@ -136,6 +137,7 @@ inside the desktop app rather than on PATH, so discovery falls back to the insta
 OpenCode uses `variant` for reasoning intensity, not `effort`. Do not write `effort` on an `opencode` lane.
 Muse `effort` is `--reasoning-effort` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`). Muse `--provider echo|meta` is relay-only — do not write `provider` on a `muse` lane.
 MiniMax Code (`mcode`) `model` is `provider/model` or `provider/model#variant`; its `effort` levels are model-specific and `mcode` checks them at dispatch. An `mcode` lane `readOnly: true` is advisory — a prompt plus the Git-visible tripwire — because `mcode exec` has no read-only setting.
+Devin (`devin`) carries `--permission-mode` as the `permissionMode` dial (`normal`/`auto`, `accept-edits`, `smart`, `dangerous`/`yolo`/`bypass`). A `devin` lane `readOnly: true` maps to `--permission-mode normal` plus the Git-visible tripwire; don't combine it with a write-capable `permissionMode`. Devin's `--sandbox` (autonomous) is a per-dispatch flag, not a lane dial.
 Oh My Pi (`omp`) uses the lane `effort` dial for omp's `--thinking` (`off`, `auto`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Do not write `thinking` as a lane field.
 OpenCode lanes **require** `model` in `provider/model` form, with a non-empty provider before the first
 `/` and at least one non-`/` character after it. Cline accepts `provider` and `model` as separate

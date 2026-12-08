@@ -22,6 +22,14 @@ const versionProbe = args.includes("--version") || args[0] === "version" || args
 if (versionProbe && process.env.SMOKE_PREFLIGHT_ENV_FILE) {
   fs.writeFileSync(process.env.SMOKE_PREFLIGHT_ENV_FILE, JSON.stringify(capturedEnv()));
 }
+// devin's relay removes inherited WINDSURF_API_KEY before the version preflight and the
+// dispatch alike; this captures what the child actually saw (with a sentinel that must survive).
+if (versionProbe && process.env.SMOKE_DEVIN_PREFLIGHT_ENV_FILE) {
+  fs.writeFileSync(process.env.SMOKE_DEVIN_PREFLIGHT_ENV_FILE, JSON.stringify({
+    windsurfApiKey: process.env.WINDSURF_API_KEY ?? null,
+    smokeSecretToken: process.env.SMOKE_SECRET_TOKEN ?? null,
+  }));
+}
 if (versionProbe && process.env.SMOKE_PREFLIGHT_PID_FILE) {
   fs.writeFileSync(process.env.SMOKE_PREFLIGHT_PID_FILE, String(process.pid));
 }
@@ -658,6 +666,61 @@ if (["omp-success", "omp-error"].includes(process.env.SMOKE_MODE)) {
     }));
   }
   process.exit(0);
+} else if (["devin-success", "devin-error", "devin-auth-fail", "devin-quota"].includes(process.env.SMOKE_MODE)) {
+  const argValue = (flag) => {
+    const index = args.indexOf(flag);
+    return index === -1 ? null : args[index + 1];
+  };
+  const briefPath = argValue("--prompt-file");
+  const brief = briefPath ? fs.readFileSync(briefPath, "utf8") : "";
+  if (process.env.SMOKE_ARGS_FILE) {
+    fs.writeFileSync(process.env.SMOKE_ARGS_FILE, JSON.stringify({ args, brief, cwd: process.cwd() }));
+  }
+  if (process.env.SMOKE_CAPTURE_FILE) {
+    fs.writeFileSync(process.env.SMOKE_CAPTURE_FILE, JSON.stringify({
+      windsurfApiKey: process.env.WINDSURF_API_KEY ?? null,
+      smokeSecretToken: process.env.SMOKE_SECRET_TOKEN ?? null,
+    }));
+  }
+  const exportPath = argValue("--export");
+  if (exportPath && process.env.SMOKE_MODE === "devin-success") {
+    fs.writeFileSync(exportPath, JSON.stringify({ schema_version: "ATIF-v1.7", session_id: "devin-fake-session" }));
+  }
+  const mode = process.env.SMOKE_MODE;
+  if (mode === "devin-success") {
+    if (process.env.SMOKE_WRITE_FILE) fs.writeFileSync(process.env.SMOKE_WRITE_FILE, "written by fake devin\n");
+    console.log("fake devin completed");
+    process.exit(0);
+  }
+  if (mode === "devin-auth-fail") {
+    console.error("not logged in. run `devin auth login` and try again");
+    process.exit(1);
+  }
+  if (mode === "devin-quota") {
+    console.error("error: rate limit exceeded (429) — quota exhausted");
+    process.exit(1);
+  }
+  if (mode === "devin-error") {
+    console.error("error: the model returned an error");
+    process.exit(1);
+  }
+} else if (process.env.SMOKE_MODE === "devin-abort-flush") {
+  // Emits the final report and the ATIF export only when SIGTERM arrives, so the relay's
+  // abort grace window is the only chance to capture either (POSIX-only: the abort path
+  // needs a catchable SIGTERM).
+  if (process.env.SMOKE_PID_FILE) fs.writeFileSync(process.env.SMOKE_PID_FILE, String(process.pid));
+  const exportAt = args.indexOf("--export");
+  process.on("SIGTERM", () => {
+    if (exportAt !== -1 && args[exportAt + 1]) {
+      fs.writeFileSync(args[exportAt + 1], JSON.stringify({
+        schema_version: "ATIF-v1.7",
+        session_id: "devin-shutdown-session",
+      }));
+    }
+    console.log("flushed during shutdown");
+    process.exit(0);
+  });
+  setInterval(() => {}, 1000);
 } else {
   process.stdin.resume();
   const grandProgram = process.env.SMOKE_GRAND_IGNORES_SIGTERM

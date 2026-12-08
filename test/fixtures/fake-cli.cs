@@ -20,6 +20,12 @@ class FakeCli {
       Console.Error.WriteLine("fake version failure");
       return 7;
     }
+    var devinPreflightEnvFile = Environment.GetEnvironmentVariable("SMOKE_DEVIN_PREFLIGHT_ENV_FILE");
+    if (versionProbe && !String.IsNullOrEmpty(devinPreflightEnvFile)) {
+      File.WriteAllText(devinPreflightEnvFile,
+        "{\"windsurfApiKey\":" + JsonNullable(Environment.GetEnvironmentVariable("WINDSURF_API_KEY")) +
+        ",\"smokeSecretToken\":" + JsonNullable(Environment.GetEnvironmentVariable("SMOKE_SECRET_TOKEN")) + "}");
+    }
     if (versionProbe) {
       Console.WriteLine("fake-cli 0.0.0-smoke");
       return 0;
@@ -138,6 +144,48 @@ class FakeCli {
       Console.WriteLine("{\"type\":\"agent_end\",\"messages\":[]}");
       return 0;
     }
+    if (mode == "devin-success" || mode == "devin-error" || mode == "devin-auth-fail" || mode == "devin-quota") {
+      string brief = "";
+      string promptFile = null;
+      string exportPath = null;
+      for (int i = 0; i < args.Length; i++) {
+        if (args[i] == "--prompt-file" && i + 1 < args.Length) { promptFile = args[i + 1]; i++; }
+        else if (args[i] == "--export" && i + 1 < args.Length) { exportPath = args[i + 1]; i++; }
+      }
+      if (promptFile != null && File.Exists(promptFile)) brief = File.ReadAllText(promptFile);
+      string argsFile = Environment.GetEnvironmentVariable("SMOKE_ARGS_FILE");
+      if (!String.IsNullOrEmpty(argsFile)) {
+        var payload = new System.Text.StringBuilder();
+        payload.Append("{\"args\":[");
+        for (int i = 0; i < args.Length; i++) {
+          if (i > 0) payload.Append(",");
+          payload.Append(JsonString(args[i]));
+        }
+        payload.Append("],\"brief\":");
+        payload.Append(JsonString(brief));
+        payload.Append(",\"cwd\":");
+        payload.Append(JsonString(Directory.GetCurrentDirectory()));
+        payload.Append("}");
+        File.WriteAllText(argsFile, payload.ToString());
+      }
+      string captureFile = Environment.GetEnvironmentVariable("SMOKE_CAPTURE_FILE");
+      if (!String.IsNullOrEmpty(captureFile)) {
+        File.WriteAllText(captureFile,
+          "{\"windsurfApiKey\":" + JsonNullable(Environment.GetEnvironmentVariable("WINDSURF_API_KEY")) +
+          ",\"smokeSecretToken\":" + JsonNullable(Environment.GetEnvironmentVariable("SMOKE_SECRET_TOKEN")) + "}");
+      }
+      if (exportPath != null && mode == "devin-success") {
+        File.WriteAllText(exportPath, "{\"schema_version\":\"ATIF-v1.7\",\"session_id\":\"devin-fake-session\"}");
+      }
+      if (mode == "devin-success") {
+        Console.WriteLine("fake devin completed");
+        return 0;
+      }
+      if (mode == "devin-auth-fail") { Console.Error.WriteLine("not logged in. run `devin auth login` and try again"); return 1; }
+      if (mode == "devin-quota") { Console.Error.WriteLine("error: rate limit exceeded (429) — quota exhausted"); return 1; }
+      if (mode == "devin-error") { Console.Error.WriteLine("error: the model returned an error"); return 1; }
+      return 1;
+    }
     if (mode == "muse-success" || mode == "muse-unfinished") {
       var argsFile = Environment.GetEnvironmentVariable("SMOKE_ARGS_FILE");
       if (!String.IsNullOrEmpty(argsFile)) File.WriteAllLines(argsFile, args);
@@ -185,5 +233,8 @@ class FakeCli {
   static string JsonString(string s) {
     if (s == null) s = "";
     return "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n") + "\"";
+  }
+  static string JsonNullable(string s) {
+    return s == null ? "null" : JsonString(s);
   }
 }
