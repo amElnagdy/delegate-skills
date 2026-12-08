@@ -76,11 +76,12 @@ class FakeCli {
         : "terminating 1 background task(s) on exit");
       return 0;
     }
-    if (mode == "agy-analysis") {
+    if (mode == "agy-analysis" || mode == "agy-invalid-deny") {
       var argsFile = Environment.GetEnvironmentVariable("SMOKE_ARGS_FILE");
       if (!String.IsNullOrEmpty(argsFile)) File.WriteAllLines(argsFile, args);
       var logAt = Array.IndexOf(args, "--log-file");
-      if (logAt >= 0) File.WriteAllText(args[logAt + 1], "fake agy log\n");
+      if (logAt >= 0) File.WriteAllText(args[logAt + 1], mode == "agy-invalid-deny"
+        ? "ignoring invalid deny entry \"command(regex:.*)\": invalid grant string\n" : "fake agy log\n");
       Console.WriteLine("fake agy analysis completed");
       return 0;
     }

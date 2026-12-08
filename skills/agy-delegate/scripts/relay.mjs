@@ -37,9 +37,11 @@
  * `toolPermission` agy logged so a denial can be traced to its cause.
  *
  * `--read-only` passes `--sandbox --dangerously-skip-permissions` for headless
- * review. The sandbox covers terminal commands. Antigravity's Edit tool can
- * still modify workspace files. The Git tripwire reports observed changes
- * after dispatch. Use a disposable working tree when edits must be contained.
+ * review. On Windows, session-only deny rules make agy refuse file writes and all
+ * terminal commands, including git. Other platforms are unchanged: direct file
+ * tools can still write, so they rely on readOnlyViolation. That Git tripwire
+ * remains the backstop on every platform. Use a disposable working tree when
+ * edits must be contained.
  *
  * Usage:
  *   node relay.mjs --brief <file> [options]
@@ -56,8 +58,9 @@
  *   --resume-last           Continue the most recent Antigravity conversation; send only the delta brief.
  *   --conversation <id>     Continue a specific Antigravity conversation; send only the delta brief.
  *   --sandbox               Enable Antigravity's terminal sandbox for this run.
- *   --read-only             Review under the terminal sandbox with tool approval enabled.
- *                           Direct file tools can write. See readOnlyViolation after the run.
+ *   --read-only             Review with sandboxed auto-approval. On Windows, session-only
+ *                           deny rules refuse file writes and all terminal commands (even git).
+ *                           Elsewhere unchanged; rely on readOnlyViolation, the backstop everywhere.
  *   --dangerously-skip-permissions
  *                           Auto-approve Antigravity tool permission requests. Use only with human approval.
  *                           Mutually exclusive with --read-only.
@@ -449,6 +452,16 @@ function prepareRunDir(opts, brief) {
   return run;
 }
 
+function windowsReadOnlyDenyRules() {
+  const deny = [];
+  for (const letter of "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+    const root = `${letter}:\\`;
+    if (existsSync(root)) deny.push(`write_file(${root})`);
+  }
+  deny.push("command(regex:.*)");
+  return deny;
+}
+
 function buildArgv(opts, brief, run) {
   const argv = [];
   if (opts.project) {
@@ -472,8 +485,11 @@ function buildArgv(opts, brief, run) {
   if (opts.model) argv.push("--model", opts.model);
   if (opts.effort) argv.push("--effort", opts.effort);
   if (opts.readOnly) {
-    // Auto-approval lets headless terminal tools run under the sandbox.
+    // Windows deny rules override auto-approval for writes and all terminal commands.
     argv.push("--sandbox", "--dangerously-skip-permissions");
+    if (process.platform === "win32") {
+      argv.push("--settings", JSON.stringify({ permissions: { deny: windowsReadOnlyDenyRules() } }));
+    }
   } else {
     if (opts.sandbox) argv.push("--sandbox");
     if (opts.dangerouslySkipPermissions) {
@@ -523,6 +539,7 @@ function parseIdsFromLog(logPath) {
     projectId: firstMatch(projectMatches),
     conversationId: firstMatch(conversationMatches),
     ...parseModeFromLog(text),
+    readOnlyDenyRejected: /ignoring invalid deny entry[^\r\n]*(?:write_file\([A-Z]:\\+\)|command\(regex:\.\*\))/i.test(text),
   };
 }
 
@@ -845,17 +862,20 @@ function dispatchToAgy(opts, brief, run, writeResult, watchdogMs, stallMs) {
       /terminating\s+\d+\s+background task\(s\) on exit/i.test(stderr);
     // A timed-out run is failed even if agy handles SIGTERM by exiting 0 -
     // orchestrators key off status and the relay exit code.
-    const succeeded = code === 0 && !killedByRelay && !permissionDenied && !silentNoop && !abandonedBackground;
+    const readOnlyDenyRejected = opts.readOnly && process.platform === "win32" && parseIdsFromLog(run.logPath).readOnlyDenyRejected;
+    const succeeded = code === 0 && !killedByRelay && !permissionDenied && !silentNoop && !abandonedBackground && !readOnlyDenyRejected;
     const mapped = code ?? (constants.signals[signal] ? 128 + constants.signals[signal] : 1);
     const result = writeResult({
-      status: succeeded ? "completed" : stallFired ? "stalled" : watchdogFired ? "timeout" : "failed",
+      status: readOnlyDenyRejected ? "failed" : succeeded ? "completed" : stallFired ? "stalled" : watchdogFired ? "timeout" : "failed",
       exitCode: succeeded ? 0 : mapped === 0 ? 1 : mapped,
       signal: signal ?? null,
       finalMessage,
       touchedFiles,
       readOnlyViolation,
       ...(!succeeded || !finalMessage ? { stderrTail: diagnostics } : {}),
-      ...(stallFired
+      ...(readOnlyDenyRejected
+        ? { error: "agy rejected the read-only deny rules; the read-only guard was not applied" }
+        : stallFired
         ? { error: `agy logged no ${GENERATION_MARKER} call for --stall-timeout ${opts.stallTimeout}; killed by the relay stall watchdog — the working tree may hold nearly finished work, inspect it before re-dispatching` }
         : watchdogFired
         ? {
