@@ -7,6 +7,30 @@ for (const scenario of [
   { name: "default", relayArgs: [], agent: "accept-edits", forwarded: [], resumed: false },
   { name: "plan only", relayArgs: ["--plan-only"], agent: "plan", forwarded: [], resumed: false },
   {
+    name: "plan only on Vibe 3.x",
+    relayArgs: ["--plan-only"],
+    agent: "ask",
+    forwarded: [],
+    resumed: false,
+    smokeVersion: "vibe 3.2.1",
+  },
+  {
+    name: "plan only on Vibe 2.x",
+    relayArgs: ["--plan-only"],
+    agent: "plan",
+    forwarded: [],
+    resumed: false,
+    smokeVersion: "vibe 2.26.1",
+  },
+  {
+    name: "plan only with unparseable version",
+    relayArgs: ["--plan-only"],
+    agent: "plan",
+    forwarded: [],
+    resumed: false,
+    smokeVersion: "unknown",
+  },
+  {
     name: "full access",
     relayArgs: ["--full-access", "--max-turns", "3", "--max-price", "0.5", "--max-tokens", "1000"],
     agent: "auto-approve",
@@ -38,7 +62,12 @@ for (const scenario of [
     "--out-dir", outDir,
     ...scenario.relayArgs,
   ], {
-    env: { ...h.baseEnv, SMOKE_MODE: "vibe-success", SMOKE_ARGS_FILE: argsFile },
+    env: {
+      ...h.baseEnv,
+      SMOKE_MODE: "vibe-success",
+      SMOKE_ARGS_FILE: argsFile,
+      ...(scenario.smokeVersion ? { SMOKE_VERSION: scenario.smokeVersion } : {}),
+    },
     encoding: "utf8",
   });
   const args = existsSync(argsFile)
@@ -46,6 +75,7 @@ for (const scenario of [
       ? readFileSync(argsFile, "utf8").split(/\r?\n/).filter(Boolean)
       : JSON.parse(readFileSync(argsFile, "utf8"))
     : [];
+  const value = existsSync(join(outDir, "result.json")) ? h.result(outDir) : {};
   h.check(`vibe ${scenario.name}: relay exits zero`, run.status === 0);
   h.check(`vibe ${scenario.name}: documented argv is exact`,
     JSON.stringify(args) === JSON.stringify([
@@ -56,11 +86,12 @@ for (const scenario of [
       "--prompt=smoke brief: run until killed.",
     ]));
   h.check(`vibe ${scenario.name}: result and assistant output are captured`,
-    existsSync(join(outDir, "result.json")) &&
-    h.result(outDir).status === "completed" &&
-    h.result(outDir).finalMessage === "fake vibe completed" &&
-    h.result(outDir).resumed === scenario.resumed &&
-    h.result(outDir).sessionId === null);
+    value.status === "completed" &&
+    value.finalMessage === "fake vibe completed" &&
+    value.resumed === scenario.resumed &&
+    value.sessionId === null &&
+    value.agent === scenario.agent &&
+    value.vibeVersion === (scenario.smokeVersion || "fake-cli 0.0.0-smoke"));
 }
 for (const [mode, expectedStatus, expectedExit] of [
   ["vibe-version-hang", "timeout", 124],

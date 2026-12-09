@@ -27,7 +27,10 @@ class FakeCli {
         ",\"smokeSecretToken\":" + JsonNullable(Environment.GetEnvironmentVariable("SMOKE_SECRET_TOKEN")) + "}");
     }
     if (versionProbe) {
-      Console.WriteLine("fake-cli 0.0.0-smoke");
+      // Mirrors fake-cli.cjs: relays that gate on the probed CLI version
+      // (vibe --plan-only ask vs plan) override the string with SMOKE_VERSION.
+      var version = Environment.GetEnvironmentVariable("SMOKE_VERSION");
+      Console.WriteLine(String.IsNullOrEmpty(version) ? "fake-cli 0.0.0-smoke" : version);
       return 0;
     }
     if (Environment.GetEnvironmentVariable("SMOKE_MODE") == "capture") {

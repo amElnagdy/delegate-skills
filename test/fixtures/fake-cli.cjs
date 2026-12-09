@@ -1,7 +1,8 @@
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 // A relay whose behavior gates on the probed CLI version (opencode 1.x --variant vs
-// 2.x model#variant) drives the gate by overriding the version string here.
+// 2.x model#variant; vibe --plan-only ask vs plan) drives the gate by overriding
+// the version string here.
 const fakeVersion = process.env.SMOKE_VERSION || "fake-cli 0.0.0-smoke";
 const capturedEnv = () => Object.fromEntries(
   ["PATH", "HOME", "SMOKE_PROVIDER_TOKEN", "SMOKE_SECRET_TOKEN"]

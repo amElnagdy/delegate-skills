@@ -40,7 +40,7 @@ node "<skill-dir>/scripts/relay.mjs" --brief brief.txt --cd /path/to/repo
 | `--max-tokens <n>` | Positive maximum cumulative session tokens (`--max-tokens`). |
 | `--session <id>` | Resume a specific Vibe session (`--resume SESSION_ID`); send only the delta brief. |
 | `--resume-last` | Resume the most recent Vibe session (`--continue`); send only the delta brief. |
-| `--plan-only` | Use Vibe's read-only `plan` agent. |
+| `--plan-only` | Use Vibe's read-only `ask` agent on Vibe 3.x (`plan` was removed in 3.0). Older Vibe still gets `plan`. |
 | `--full-access` | Use Vibe's `auto-approve` agent; arbitrary shell/tools run under the user account. |
 | `--enabled-tools <tool>` | Enable only this tool (`--enabled-tools`). Repeatable. |
 | `--disabled-tools <tool>` | Disable this tool (`--disabled-tools`). Repeatable. |
@@ -50,7 +50,9 @@ node "<skill-dir>/scripts/relay.mjs" --brief brief.txt --cd /path/to/repo
 
 `--session` and `--resume-last` are mutually exclusive, as are `--plan-only` and `--full-access`.
 The relay always passes `--trust` so headless runs do not prompt for directory trust. That flag is not
-a sandbox or tool permission.
+a sandbox or tool permission. On Vibe 3.x, `--plan-only` uses `ask`, which refuses tools that need
+approval in a headless run. Vibe may still write into its own per-session scratchpad under
+`$VIBE_HOME`, outside the workspace, so `--plan-only` is not a guarantee of no writes anywhere.
 
 Default mode uses `accept-edits`: Vibe's built-in file edits are approved, while approval-gated shell
 commands — including most project gates — are denied headlessly rather than hanging. The orchestrator
@@ -72,7 +74,8 @@ inside the worktree can make the artifacts appear there:
 
 - `schema`, `tool` (`"vibe"`), `status` (`completed` | `failed` | `timeout` | `aborted` |
   `vibe_unavailable`), `exitCode`, and `signal` (`null` unless the child died on a signal).
-- `workdir`, `agent` (`"accept-edits"`, `"plan"`, or `"auto-approve"`), `maxTurns`, `maxPrice`,
+- `workdir`, `agent` (`"accept-edits"`, `"ask"` on Vibe 3.x `--plan-only`, `"plan"` on older Vibe
+  `--plan-only`, or `"auto-approve"`), `maxTurns`, `maxPrice`,
   `maxTokens`, `resumed`, `vibeVersion`, `sessionId`, `startedAt`, and `finishedAt`.
 - `briefPath`, `finalPath`, `eventsPath`, and `stderrPath`.
 - `finalMessage` — the last non-empty assistant content string; tool calls and tool results are excluded.
@@ -127,12 +130,14 @@ a working-tree diff; when the tree still holds the work, preserve the tree rathe
 The argv is equivalent to:
 
 ```bash
-vibe --output streaming --agent <accept-edits|plan|auto-approve> --trust \
+vibe --output streaming --agent <accept-edits|ask|plan|auto-approve> --trust \
   [--max-turns <n>] [--max-price <usd>] [--max-tokens <n>] \
   [--resume SESSION_ID | --continue] \
   [--enabled-tools TOOL ...] [--disabled-tools TOOL ...] \
   --prompt=<brief>
 ```
+
+`--plan-only` selects `ask` when `vibe --version` reports 3.x or later, and `plan` otherwise.
 
 The prompt rides argv and is visible in the host process list. The relay rejects briefs over 120 KB
 on POSIX or 12 KB on Windows before launch because the platforms cap command arguments. It spawns the
