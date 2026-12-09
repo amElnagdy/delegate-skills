@@ -26,6 +26,7 @@ import { runZcode } from "./zcode.mjs";
 import { runGrokGitTrust } from "./grok-git-trust.mjs";
 import { runMuse } from "./muse.mjs";
 import { runDevin } from "./devin.mjs";
+import { runTrae } from "./trae.mjs";
 
 export const runners = [
   ["package-shape", runPackageShape],
@@ -55,5 +56,6 @@ export const runners = [
   ["zcode", runZcode],
   ["muse", runMuse],
   ["devin", runDevin],
+  ["trae", runTrae],
   ["delegate-setup", runDelegateSetup],
 ];
