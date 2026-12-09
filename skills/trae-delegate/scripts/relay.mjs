@@ -91,7 +91,7 @@
  */
 
 import {spawn, execSync, execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync, renameSync, readFileSync, existsSync, appendFileSync, openSync, fstatSync, readSync, closeSync } from "node:fs";
+import { mkdirSync, writeFileSync, renameSync, readFileSync, existsSync, appendFileSync, openSync, fstatSync, readSync, closeSync, readdirSync, lstatSync, rmSync } from "node:fs";
 import {join, resolve, basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { constants, tmpdir } from "node:os";
@@ -107,6 +107,9 @@ const SAFE_ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // Model reaches cmd.exe on win32 (shell:true for the traecli.cmd shim) — same shell-safe
 // family as grok/pi. Keep in lockstep with delegate-setup MODEL_TOKEN.shellSafe.
 const SAFE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
+// A schema path reaches cmd.exe on win32 (shell:true for the traecli.cmd shim), so it
+// must not let a quote or newline break out of the quoting buildArgv applies there.
+const SAFE_OUTPUT_SCHEMA = /^[^"\r\n]+$/;
 
 const IMPLEMENTER_KEY = "trae";
 
@@ -253,6 +256,9 @@ function parseArgs(argv) {
   // accept only the same shell-safe session token shape used by sibling relays.
   if (opts.session !== null && !SAFE_SESSION.test(opts.session)) {
     fail("--session must be a shell-safe thread id (letters, digits, . _ : -)");
+  }
+  if (opts.outputSchema !== null && !SAFE_OUTPUT_SCHEMA.test(opts.outputSchema)) {
+    fail("--output-schema must not contain quotes or newlines");
   }
   return opts;
 }
@@ -426,7 +432,7 @@ function buildArgv(opts, finalPath) {
   else if (opts.resumeLast) argv.push("resume", "--last");
   // ponytail: shell:true on win32 (needed for the traecli.cmd shim) doesn't quote
   // args, so a temp path with spaces (C:\Users\First Last\...) splits and the
-  // trailing "-" misparses. Quote the only spaceable arg in argv.
+  // trailing "-" misparses. Quote the spaceable path args in argv.
   // Ceiling: if quoting proves too blunt, drop shell:true and resolve the shim.
   const outPath = process.platform === "win32" ? `"${finalPath}"` : finalPath;
   argv.push("--json", "-o", outPath);
@@ -438,7 +444,8 @@ function buildArgv(opts, finalPath) {
   // and resumed runs alike.
   if (opts.permissionMode !== null) argv.push("--permission-mode", opts.permissionMode);
   if (opts.ephemeral) argv.push("--ephemeral");
-  if (opts.outputSchema) argv.push("--output-schema", opts.outputSchema);
+  const schemaPath = process.platform === "win32" ? `"${opts.outputSchema}"` : opts.outputSchema;
+  if (opts.outputSchema) argv.push("--output-schema", schemaPath);
   if (opts.skipGitRepoCheck) argv.push("--skip-git-repo-check");
   argv.push("-"); // read the prompt from stdin
   return argv;
@@ -479,9 +486,38 @@ function prepareRunDir(opts, brief) {
     stderrPath: join(outDir, "stderr.txt"),
     resultPath: join(outDir, "result.json"),
   };
-  writeFileSync(run.briefPath, brief, "utf8");
-  writeFileSync(run.eventsPath, "", "utf8");
-  writeFileSync(run.stderrPath, "", "utf8");
+  // A reused --out-dir must never expose a previous run's terminal artifacts to a
+  // polling orchestrator: retire any file or symlink at the relay's artifact names
+  // before dispatch. Only allow reuse when a prior result.json proves the directory
+  // was the relay's — otherwise refuse rather than clobber an unrelated file.
+  const paths = [run.briefPath, run.eventsPath, run.finalPath, run.stderrPath, run.resultPath];
+  let entries = [];
+  try { entries = readdirSync(outDir); } catch { /* the writers report an unusable out-dir */ }
+  const collides = paths.some((path) => entries.includes(basename(path)));
+  if (collides) {
+    let priorRun = false;
+    try {
+      priorRun = lstatSync(run.resultPath).isFile() &&
+        JSON.parse(readFileSync(run.resultPath, "utf8")).schema === "delegate-relay.result.v1";
+    } catch { /* an absent or malformed result.json is not reusable evidence */ }
+    if (!priorRun) fail("--out-dir contains relay artifacts without a prior delegate-relay.result.v1 result");
+  }
+  for (const path of paths) {
+    if (!entries.includes(basename(path))) continue;
+    try {
+      const artifact = lstatSync(path);
+      if (artifact.isFile() || artifact.isSymbolicLink()) rmSync(path, { force: true });
+    } catch { /* the writer will report an unusable artifact path */ }
+  }
+  // Exclusive creation closes the retire-to-write race and refuses a symlink or a
+  // file an implementer placed at an artifact name.
+  try {
+    writeFileSync(run.briefPath, brief, { encoding: "utf8", flag: "wx" });
+    writeFileSync(run.eventsPath, "", { encoding: "utf8", flag: "wx" });
+    writeFileSync(run.stderrPath, "", { encoding: "utf8", flag: "wx" });
+  } catch (error) {
+    fail(`could not prepare --out-dir: ${error.code || error.message}`);
+  }
   return run;
 }
 
