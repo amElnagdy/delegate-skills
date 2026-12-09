@@ -53,6 +53,10 @@ your own config `allow` rules (`Write(...)`, `Exec(...)`) still pre-approve thos
 - **`--sandbox`:** OS-level exec sandbox (autonomous), Research Preview. On Linux it needs
   `bwrap`+`socat` (`devin sandbox setup`); direct `edit`/`write` tools still prompt inside it.
 
+The relay always passes `--respect-workspace-trust false`, so Devin runs in any `--cd` directory
+without its folder trust check and honours that repository's own hooks and agent configuration —
+`--cd` must only ever point at repositories you trust.
+
 ## Prerequisites (check once)
 
 1. `devin --version` succeeds and `devin auth status` says "Logged in". If not, install
@@ -61,8 +65,10 @@ your own config `allow` rules (`Write(...)`, `Exec(...)`) still pre-approve thos
    `~/.local/bin`, which only a login shell reliably adds to PATH; an orchestrator's non-login shell
    may not see it. Pass `--devin-path <file>` or set `DEVIN_CLI` when `command -v devin` comes back
    empty. The relay records the version it ran in `result.json`.
-3. You are in (or will point `--cd` at) the target git repository, and its tree is clean before you
-   dispatch — a run with no sandbox is much easier to review against a clean baseline.
+3. You are in (or will point `--cd` at) the target git repository. The relay passes
+   `--respect-workspace-trust false`, so point it only at repositories you trust. Keep the tree
+   clean before you dispatch — a run with no sandbox is much easier to review against a clean
+   baseline.
 
 ## The loop
 
