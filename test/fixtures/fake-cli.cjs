@@ -221,6 +221,24 @@ if (process.env.SMOKE_MODE === "agy-permission-denied") {
   console.error('jetski: no output produced — a tool required the "write_file" permission that headless\nmode cannot prompt for, so it was auto-denied. Add an allow-rule under permissions.allow\nin settings.json (e.g. write_file(<target>)). Alternatively, re-run with\n--dangerously-skip-permissions to auto-approve all tools.');
   process.exit(0);
 }
+// #194: Auto-mode print run, first MCP tool. agy.log records the soft-deny; stderr
+// is empty; agy exits 1 with no final message. The connecting variant adds the
+// disabled-but-still-waited MCP server line that delayed the same run.
+if (process.env.SMOKE_MODE === "agy-mcp-soft-deny" || process.env.SMOKE_MODE === "agy-mcp-soft-deny-connecting") {
+  const logAt = args.indexOf("--log-file");
+  if (logAt !== -1) fs.writeFileSync(args[logAt + 1], [
+    "I1117 cli_setting_manager.go:98] CLI settings initialized: permissions=&{Allow:[] Deny:[] Ask:[]}, toolPermission=request-review",
+    "I1117 printmode.go:208] Print mode: starting (promptLength=42, model=\"\", conversationID=\"\")",
+    "I1117 manager.go:1730] SetCycleMode called: auto",
+    ...(process.env.SMOKE_MODE === "agy-mcp-soft-deny-connecting"
+      ? ["I1117 mcp.go:80] MCP: 1 server(s) still connecting after 5m0s: browser"]
+      : []),
+    "I1117 tool_confirmation_manager.go:257] Print mode: soft-denying tool confirmation \"McpTool\" at step 8",
+    "I1117 rpcs_backend.go:799] CancelCascadeInvocation requested",
+    "",
+  ].join("\n"));
+  process.exit(1);
+}
 if (process.env.SMOKE_MODE?.startsWith("agy-abandoned-background")) {
   if (process.env.SMOKE_MODE === "agy-abandoned-background-edit") {
     fs.appendFileSync(process.env.SMOKE_EDIT_FILE, "dispatch edit\n");
@@ -231,10 +249,14 @@ if (process.env.SMOKE_MODE?.startsWith("agy-abandoned-background")) {
     : "terminating 1 background task(s) on exit");
   process.exit(0);
 }
-if (process.env.SMOKE_MODE === "agy-analysis") {
+if (process.env.SMOKE_MODE === "agy-analysis" || process.env.SMOKE_MODE === "agy-mcp-connecting-ok") {
   if (process.env.SMOKE_ARGS_FILE) fs.writeFileSync(process.env.SMOKE_ARGS_FILE, JSON.stringify(args));
   const logAt = args.indexOf("--log-file");
-  if (logAt !== -1) fs.writeFileSync(args[logAt + 1], "fake agy log\n");
+  if (logAt !== -1) {
+    fs.writeFileSync(args[logAt + 1], process.env.SMOKE_MODE === "agy-mcp-connecting-ok"
+      ? "I1117 mcp.go:80] MCP: 1 server(s) still connecting after 5m0s: browser\nfake agy log\n"
+      : "fake agy log\n");
+  }
   console.log("fake agy analysis completed");
   process.exit(0);
 }

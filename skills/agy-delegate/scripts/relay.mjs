@@ -28,13 +28,18 @@
  *
  * A write run asks agy for its Auto mode with `--settings '{"agentMode":"auto"}'`
  * (this session only, never saved). Auto approves edits inside the workspace and
- * runs commands in the terminal sandbox. In agy's default mode every edit and
- * command needs a prompt, which headless --print auto-denies, ending the turn with
- * no edits. agy's own `--mode auto` is not used: print mode checks it before
- * sign-in and falls back to the default mode. Auto availability is still agy's
- * call (rollout, account type, platform), and a `toolPermission` of `strict`
- * still makes every tool ask; result.json records the `agentMode` and
- * `toolPermission` agy logged so a denial can be traced to its cause.
+ * runs commands in the terminal sandbox. It does not auto-approve MCP tools —
+ * those still default to Ask, and headless --print soft-denies the first one
+ * (agy.log: `Print mode: soft-denying tool confirmation "McpTool"`). The relay
+ * does not pass mcp(*) or toolPermission always-proceed on its own. In agy's
+ * default mode every edit and command needs a prompt, which headless --print
+ * auto-denies, ending the turn with no edits. agy's own `--mode auto` is not
+ * used: print mode checks it before sign-in and falls back to the default mode.
+ * Auto availability is still agy's call (rollout, account type, platform), and a
+ * `toolPermission` of `strict` still makes every tool ask; result.json records
+ * the `agentMode` and `toolPermission` agy logged so a denial can be traced to
+ * its cause. A log soft-deny (including MCP) is reported as failed with
+ * `deniedTool` and `error`, even when stderr is empty.
  *
  * `--read-only` passes `--sandbox --dangerously-skip-permissions` for headless
  * review. The sandbox covers terminal commands. Antigravity's Edit tool can
@@ -82,7 +87,8 @@
  *   status, exitCode, agyVersion, projectId, conversationId, agentMode and
  *   toolPermission (as agy logged them; null if the log lacks them), finalMessage
  *   (Antigravity's own report), touchedFiles (git porcelain, null if git can't report),
- *   readOnlyViolation (on --read-only), and the paths to brief.txt, final.txt, agy.log, and stderr.txt.
+ *   readOnlyViolation (on --read-only), deniedTool (when agy auto-denied a permission),
+ *   and the paths to brief.txt, final.txt, agy.log, and stderr.txt.
  *
  * Exit codes: a pre-run usage error (bad/missing args, empty brief) exits 2
  * before any run and writes no result file; a missing `agy` binary exits 127;
@@ -542,13 +548,36 @@ function parseModeFromLog(text) {
 }
 
 function permissionDeniedError(tool, ids) {
+  const mcp = /^mcp/i.test(tool);
   let cause = "";
   if (ids.toolPermission === "strict") {
     cause = " agy ran with toolPermission \"strict\", which makes every tool ask even in Auto mode.";
+  } else if (mcp) {
+    cause = " Auto mode approves workspace file edits and sandboxed shell commands, not MCP tools.";
   } else if (ids.agentMode && ids.agentMode !== "auto") {
     cause = ` agy ran in its "${ids.agentMode}" agent mode.`;
   }
-  return `Antigravity auto-denied the ${tool} permission because headless --print cannot prompt.${cause} Add an allow-rule, or ask the human whether to re-dispatch with --dangerously-skip-permissions and treat that run as full access`;
+  const allow = mcp ? " Add an mcp(server/tool) allow-rule" : " Add an allow-rule";
+  return `Antigravity auto-denied the ${tool} permission because headless --print cannot prompt.${cause}${allow}, or ask the human whether to re-dispatch with --dangerously-skip-permissions and treat that run as full access`;
+}
+
+function mcpConnectingError(lines) {
+  return `agy.log reports ${lines[lines.length - 1]}; a server marked disabled in mcp_config.json can still block startup — remove the entry rather than disabling it.`;
+}
+
+// agy.log lines the relay can turn into a result.json error when stderr is empty.
+// Diagnostic only: agy does not document this log format as stable.
+function parseLogDiagnostics(logPath) {
+  if (!existsSync(logPath)) return { deniedTool: null, denyLines: [], connectingLines: [] };
+  const text = readFileSync(logPath, "utf8");
+  const denyMatches = [...text.matchAll(/Print mode: soft-denying tool confirmation "([^"]+)"/gi)];
+  const connectingLines = [...text.matchAll(/MCP:\s+\d+\s+server\(s\) still connecting after [^\r\n]+/gi)]
+    .map((match) => match[0].trim());
+  return {
+    deniedTool: denyMatches.length ? denyMatches[denyMatches.length - 1][1] : null,
+    denyLines: denyMatches.map((match) => match[0].trim()),
+    connectingLines,
+  };
 }
 
 // Returns a poll function: true when agy.log gained a generation line since the last poll.
@@ -833,8 +862,17 @@ function dispatchToAgy(opts, brief, run, writeResult, watchdogMs, stallMs) {
     if (finalMessage) writeFileSync(run.finalPath, finalMessage, "utf8");
     const touchedFiles = gitTouchedFiles(opts.cd);
     const stderr = readFileSync(run.stderrPath, "utf8");
-    const diagnostics = stderr.split("\n").map((line) => line.trimEnd()).filter(Boolean).slice(-20);
-    const permissionDenied = /no output produced\s+[—-]\s+a tool required the "([^"]+)" permission that headless\s+mode cannot prompt for, so it was auto-denied/i.exec(stderr);
+    const logDiag = parseLogDiagnostics(run.logPath);
+    let diagnostics = stderr.split("\n").map((line) => line.trimEnd()).filter(Boolean).slice(-20);
+    // Prefer agy's stderr sentinel when it names the allow-rule action (write_file,
+    // mcp). Print mode's MCP deny often writes nothing to stderr and only logs
+    // `soft-denying tool confirmation "McpTool"` — fall back to that line.
+    const stderrDenied = /no output produced\s+[—-]\s+a tool required the "([^"]+)" permission that headless\s+mode cannot prompt for, so it was auto-denied/i.exec(stderr);
+    const deniedTool = stderrDenied ? stderrDenied[1] : logDiag.deniedTool;
+    const permissionDenied = Boolean(deniedTool);
+    if (diagnostics.length === 0) {
+      diagnostics = [...logDiag.denyLines, ...logDiag.connectingLines].slice(-20);
+    }
     // A clean read-only run still owes the caller a plan. With neither a final message
     // nor observable worktree changes, exit 0 cannot confirm any dispatch completed.
     const afterState = gitWorktreeFingerprint(opts.cd, relayArtifacts);
@@ -847,6 +885,7 @@ function dispatchToAgy(opts, brief, run, writeResult, watchdogMs, stallMs) {
     // orchestrators key off status and the relay exit code.
     const succeeded = code === 0 && !killedByRelay && !permissionDenied && !silentNoop && !abandonedBackground;
     const mapped = code ?? (constants.signals[signal] ? 128 + constants.signals[signal] : 1);
+    const connectingHint = logDiag.connectingLines.length ? `. ${mcpConnectingError(logDiag.connectingLines)}` : "";
     const result = writeResult({
       status: succeeded ? "completed" : stallFired ? "stalled" : watchdogFired ? "timeout" : "failed",
       exitCode: succeeded ? 0 : mapped === 0 ? 1 : mapped,
@@ -854,6 +893,7 @@ function dispatchToAgy(opts, brief, run, writeResult, watchdogMs, stallMs) {
       finalMessage,
       touchedFiles,
       readOnlyViolation,
+      ...(deniedTool ? { deniedTool } : {}),
       ...(!succeeded || !finalMessage ? { stderrTail: diagnostics } : {}),
       ...(stallFired
         ? { error: `agy logged no ${GENERATION_MARKER} call for --stall-timeout ${opts.stallTimeout}; killed by the relay stall watchdog — the working tree may hold nearly finished work, inspect it before re-dispatching` }
@@ -864,12 +904,14 @@ function dispatchToAgy(opts, brief, run, writeResult, watchdogMs, stallMs) {
               : `agy did not exit within --print-timeout ${opts.printTimeout} plus 60s grace; killed by the relay watchdog`,
           }
         : permissionDenied
-          ? { error: permissionDeniedError(permissionDenied[1], parseIdsFromLog(run.logPath)) }
+          ? { error: `${permissionDeniedError(deniedTool, parseIdsFromLog(run.logPath))}${connectingHint}` }
           : silentNoop
             ? { error: "agy exited 0 without a final message or observable working-tree changes; the relay cannot confirm this dispatch completed" }
             : abandonedBackground
               ? { error: "agy exited 0 after ending its turn with background task(s) still pending and no observable working-tree changes; the relay cannot confirm this dispatch completed" }
-              : {}),
+              : !succeeded && logDiag.connectingLines.length
+                ? { error: mcpConnectingError(logDiag.connectingLines) }
+                : {}),
     });
     printSummary(result, run.resultPath);
     process.exit(result.exitCode);
@@ -918,6 +960,7 @@ function printSummary(result, resultPath) {
   const lines = [];
   lines.push("");
   lines.push(`relay: ${result.status} (exit ${result.exitCode}${result.signal ? `, killed by ${result.signal}` : ""})  ·  agy ${result.agyVersion ?? "?"}`);
+  if (result.error) lines.push(`error: ${result.error}`);
   if (result.signal === "SIGKILL" && result.status === "failed") lines.push("hint: the host killed the process (commonly the OOM killer or a supervisor timeout) — this is not an agy error; check host memory and re-dispatch, or split the task into smaller briefs.");
   if (result.signal === "SIGTERM" && result.status === "failed") lines.push("hint: something outside the relay terminated agy (a supervisor, the session ending, or a manual kill) — when the relay itself does the killing it reports status \"timeout\" or \"aborted\" instead; inspect the working tree before re-dispatching.");
   if (result.resumed) lines.push("mode: resumed an existing conversation");

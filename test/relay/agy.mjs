@@ -53,6 +53,7 @@ export async function runAgy(h) {
     denied.result.status === 1 &&
     denied.value.status === "failed" &&
     denied.value.exitCode === 1 &&
+    denied.value.deniedTool === "write_file" &&
     denied.value.error?.includes("headless --print") &&
     denied.value.stderrTail?.some((line) => line.includes("auto-denied")));
 
@@ -75,6 +76,33 @@ export async function runAgy(h) {
   h.check("agy permission denial: no agy log leaves the mode fields null",
     denied.value.agentMode === null && denied.value.toolPermission === null);
 
+  // #194: Auto-mode print run, first MCP tool. agy exits 1 with no stdout and no
+  // stderr; the soft-deny lives only in agy.log. The relay must surface it.
+  const mcpDenied = run("mcp-soft-deny", "agy-mcp-soft-deny");
+  h.check("agy MCP soft-deny: empty-stderr Auto run is failed with a log-derived error",
+    mcpDenied.result.status === 1 &&
+    mcpDenied.value.status === "failed" &&
+    mcpDenied.value.exitCode === 1 &&
+    mcpDenied.value.signal === null &&
+    mcpDenied.value.agentMode === "auto" &&
+    mcpDenied.value.toolPermission === "request-review" &&
+    mcpDenied.value.deniedTool === "McpTool" &&
+    mcpDenied.value.finalMessage === "" &&
+    mcpDenied.value.error?.includes("McpTool") &&
+    mcpDenied.value.error?.includes("MCP") &&
+    mcpDenied.value.error?.includes("mcp(") &&
+    mcpDenied.value.error?.includes("--dangerously-skip-permissions") &&
+    mcpDenied.value.stderrTail?.some((line) => line.includes("McpTool")));
+
+  const mcpConnecting = run("mcp-soft-deny-connecting", "agy-mcp-soft-deny-connecting");
+  h.check("agy MCP soft-deny: still-connecting log line is named in the error",
+    mcpConnecting.result.status === 1 &&
+    mcpConnecting.value.status === "failed" &&
+    mcpConnecting.value.deniedTool === "McpTool" &&
+    mcpConnecting.value.error?.includes("still connecting") &&
+    mcpConnecting.value.error?.includes("mcp_config.json") &&
+    mcpConnecting.value.stderrTail?.some((line) => line.includes("still connecting")));
+
   // A write run must ask for Auto per session: headless agy only starts in Auto when no
   // agentMode is saved, and its own `--mode auto` is checked before sign-in and ignored.
   for (const [name, extra, wantsAuto] of [
@@ -95,7 +123,9 @@ export async function runAgy(h) {
     h.check(`agy agent mode ${name}: ${wantsAuto ? "requests Auto via --settings" : "passes no agent-mode settings"}`,
       args.length > 0 &&
       !args.includes("--mode") &&
-      (wantsAuto ? h.pair(args, "--settings", JSON.stringify({ agentMode: "auto" })) : !args.includes("--settings")));
+      (wantsAuto
+        ? h.pair(args, "--settings", JSON.stringify({ agentMode: "auto" })) && !args.includes("--dangerously-skip-permissions")
+        : !args.includes("--settings")));
   }
 
   const silent = run("silent-noop", "agy-silent-noop");
@@ -265,6 +295,14 @@ export async function runAgy(h) {
     analysis.value.exitCode === 0 &&
     analysis.value.finalMessage === "fake agy analysis completed" &&
     analysis.value.stallTimeout === null);
+
+  const connectingOk = run("mcp-connecting-ok", "agy-mcp-connecting-ok");
+  h.check("agy MCP still-connecting: a completed run does not grow an error field",
+    connectingOk.result.status === 0 &&
+    connectingOk.value.status === "completed" &&
+    connectingOk.value.exitCode === 0 &&
+    connectingOk.value.error === undefined &&
+    connectingOk.value.deniedTool === undefined);
 
   // #89: a run whose log keeps growing with reconnect handshakes but no generation call
   // is stalled, not slow - the stall watchdog must end it long before the wall clock.
