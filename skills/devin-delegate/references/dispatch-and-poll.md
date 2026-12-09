@@ -77,6 +77,10 @@ devin --print --process-model in-process --respect-workspace-trust false \
     --prompt-file <out-dir>/brief.txt                                    # --read-only
 ```
 
+The relay always passes `--respect-workspace-trust false` so Devin runs in any `--cd` directory
+without its folder trust check and honours that repository's own hooks and agent configuration —
+point `--cd` only at repositories you trust.
+
 The brief goes in on `--prompt-file`, never argv, and the workspace is the child's working directory,
 so no free text or repository path reaches a command line. `--process-model in-process` pins the agent
 inside the `devin` child rather than a shared background daemon — that is what lets the relay's

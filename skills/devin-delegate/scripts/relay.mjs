@@ -27,7 +27,10 @@
  * reported as `readOnlyViolation`. The relay's default is `--permission-mode
  * smart`: workspace edits auto-approve and a fast model auto-runs clearly-safe
  * shell commands, while installs, mutating `git`, `rm`, and `sudo` are refused
- * in non-interactive mode (so the implementer cannot commit).
+ * in non-interactive mode (so the implementer cannot commit). The relay always
+ * passes `--respect-workspace-trust false`, so Devin runs in any --cd directory
+ * without its folder trust check and honours that repository's own hooks and
+ * agent configuration — point --cd only at repositories you trust.
  *
  * It deliberately does NOT commit. Committing belongs to the reviewer, after it
  * reads the diff and re-runs the project gates.
