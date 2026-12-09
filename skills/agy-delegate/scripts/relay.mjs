@@ -909,7 +909,7 @@ function dispatchToAgy(opts, brief, run, writeResult, watchdogMs, stallMs) {
             ? { error: "agy exited 0 without a final message or observable working-tree changes; the relay cannot confirm this dispatch completed" }
             : abandonedBackground
               ? { error: "agy exited 0 after ending its turn with background task(s) still pending and no observable working-tree changes; the relay cannot confirm this dispatch completed" }
-              : logDiag.connectingLines.length
+              : !succeeded && logDiag.connectingLines.length
                 ? { error: mcpConnectingError(logDiag.connectingLines) }
                 : {}),
     });

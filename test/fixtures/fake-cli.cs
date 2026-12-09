@@ -87,11 +87,13 @@ class FakeCli {
         : "terminating 1 background task(s) on exit");
       return 0;
     }
-    if (mode == "agy-analysis") {
+    if (mode == "agy-analysis" || mode == "agy-mcp-connecting-ok") {
       var argsFile = Environment.GetEnvironmentVariable("SMOKE_ARGS_FILE");
       if (!String.IsNullOrEmpty(argsFile)) File.WriteAllLines(argsFile, args);
       var logAt = Array.IndexOf(args, "--log-file");
-      if (logAt >= 0) File.WriteAllText(args[logAt + 1], "fake agy log\n");
+      if (logAt >= 0) File.WriteAllText(args[logAt + 1], mode == "agy-mcp-connecting-ok"
+        ? "I1117 mcp.go:80] MCP: 1 server(s) still connecting after 5m0s: browser\nfake agy log\n"
+        : "fake agy log\n");
       Console.WriteLine("fake agy analysis completed");
       return 0;
     }
