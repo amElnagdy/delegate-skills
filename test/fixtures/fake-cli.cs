@@ -66,6 +66,17 @@ class FakeCli {
       Console.Error.WriteLine("jetski: no output produced — a tool required the \"write_file\" permission that headless\nmode cannot prompt for, so it was auto-denied. Add an allow-rule under permissions.allow\nin settings.json (e.g. write_file(<target>)). Alternatively, re-run with\n--dangerously-skip-permissions to auto-approve all tools.");
       return 0;
     }
+    if (mode == "agy-mcp-soft-deny" || mode == "agy-mcp-soft-deny-connecting") {
+      var mcpLogAt = Array.IndexOf(args, "--log-file");
+      if (mcpLogAt >= 0) File.WriteAllText(args[mcpLogAt + 1],
+        "I1117 cli_setting_manager.go:98] CLI settings initialized: permissions=&{Allow:[] Deny:[] Ask:[]}, toolPermission=request-review\n" +
+        "I1117 printmode.go:208] Print mode: starting (promptLength=42, model=\"\", conversationID=\"\")\n" +
+        "I1117 manager.go:1730] SetCycleMode called: auto\n" +
+        (mode == "agy-mcp-soft-deny-connecting" ? "I1117 mcp.go:80] MCP: 1 server(s) still connecting after 5m0s: browser\n" : "") +
+        "I1117 tool_confirmation_manager.go:257] Print mode: soft-denying tool confirmation \"McpTool\" at step 8\n" +
+        "I1117 rpcs_backend.go:799] CancelCascadeInvocation requested\n");
+      return 1;
+    }
     if (mode.StartsWith("agy-abandoned-background")) {
       if (mode == "agy-abandoned-background-edit") {
         File.AppendAllText(Environment.GetEnvironmentVariable("SMOKE_EDIT_FILE"), "dispatch edit\n");
