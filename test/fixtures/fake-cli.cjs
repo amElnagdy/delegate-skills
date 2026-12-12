@@ -580,6 +580,7 @@ if (["omp-success", "omp-error"].includes(process.env.SMOKE_MODE)) {
         brief,
         claudeCode: process.env.CLAUDECODE ?? null,
         childSession: process.env.CLAUDE_CODE_CHILD_SESSION ?? null,
+        delegateImplementer: process.env.DELEGATE_IMPLEMENTER ?? null,
       }));
     }
     const permissionMode = mode.startsWith("claude-read-only") ? "plan" : "acceptEdits";
