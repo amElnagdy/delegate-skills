@@ -175,6 +175,14 @@ if (process.env.SMOKE_MODE === "codex-stderr-large") {
   fs.writeSync(2, "\r\n  \r\nfatal: café انتهى 🐎\r\nlast diagnostic without newline");
   process.exit(7);
 }
+if (process.env.SMOKE_MODE === "codex-usage-limit" || process.env.SMOKE_MODE === "codex-turn-failed") {
+  // A provider refusal arrives only in the JSON event stream; stderr stays empty.
+  const limit = process.env.SMOKE_MODE === "codex-usage-limit";
+  const message = limit ? "You've hit your usage limit. Try again at 9:00 PM." : "model crashed";
+  fs.writeSync(1, JSON.stringify({ type: "thread.started", thread_id: "thread-limit" }) + "\n");
+  fs.writeSync(1, JSON.stringify(limit ? { type: "error", message } : { type: "turn.failed", error: { message } }) + "\n");
+  process.exit(1);
+}
 if (process.env.SMOKE_MODE === "codex-stderr-flood") {
   // Stands in for a real `codex exec` transcript: codex streams the banner, its tool calls
   // and the full output of every command it runs to stderr, so the line that explains the
