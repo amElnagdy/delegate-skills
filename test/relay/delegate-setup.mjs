@@ -461,6 +461,48 @@ if (observation === "models") {
       "config validate rejects shell-unsafe codex model",
       rejectCodexModel.status === 2 && /unsupported characters/.test(rejectCodexModel.stderr),
     );
+
+    const codexServiceTier = {
+      version: "delegate-fleet.v1",
+      lanes: { feature: { implementer: "codex", serviceTier: "fast" } },
+    };
+    const codexServiceTierFile = join(cfgRepo, "codex-service-tier.json");
+    writeFileSync(codexServiceTierFile, `${JSON.stringify(codexServiceTier)}\n`);
+    const acceptCodexServiceTier = spawnSync(
+      process.execPath,
+      [join(setupDir, "config.mjs"), "validate", codexServiceTierFile],
+      { encoding: "utf8", env: process.env },
+    );
+    h.check("config validate accepts codex serviceTier", acceptCodexServiceTier.status === 0);
+
+    const badCodexServiceTier = {
+      version: "delegate-fleet.v1",
+      lanes: { feature: { implementer: "codex", serviceTier: "x & whoami" } },
+    };
+    const badCodexServiceTierFile = join(cfgRepo, "bad-codex-service-tier.json");
+    writeFileSync(badCodexServiceTierFile, `${JSON.stringify(badCodexServiceTier)}\n`);
+    const rejectCodexServiceTier = spawnSync(
+      process.execPath,
+      [join(setupDir, "config.mjs"), "validate", badCodexServiceTierFile],
+      { encoding: "utf8", env: process.env },
+    );
+    h.check(
+      "config validate rejects shell-unsafe codex serviceTier",
+      rejectCodexServiceTier.status === 2 && /serviceTier/.test(rejectCodexServiceTier.stderr),
+    );
+
+    const claudeServiceTier = {
+      version: "delegate-fleet.v1",
+      lanes: { feature: { implementer: "claude", serviceTier: "fast" } },
+    };
+    const claudeServiceTierFile = join(cfgRepo, "claude-service-tier.json");
+    writeFileSync(claudeServiceTierFile, `${JSON.stringify(claudeServiceTier)}\n`);
+    const rejectClaudeServiceTier = spawnSync(
+      process.execPath,
+      [join(setupDir, "config.mjs"), "validate", claudeServiceTierFile],
+      { encoding: "utf8", env: process.env },
+    );
+    h.check("config validate rejects serviceTier on a non-codex implementer", rejectClaudeServiceTier.status === 2);
     for (const [field, value] of [["model", "a b;c"], ["effort", "very fast"]]) {
       const badCommandCodeDial = {
         version: "delegate-fleet.v1",
@@ -1140,6 +1182,68 @@ if (observation === "models") {
         h.result(laneOut).laneSource === "global" &&
         h.result(laneOut).model === "opencode/grok" &&
         h.result(laneOut).variant === "high");
+
+    const codexTierLane = {
+      version: "delegate-fleet.v1",
+      lanes: { ...good.lanes, "codex-fast": { implementer: "codex", serviceTier: "fast" } },
+    };
+    const codexTierLaneFile = join(cfgRepo, "codex-service-tier-lane.json");
+    writeFileSync(codexTierLaneFile, `${JSON.stringify(codexTierLane)}\n`);
+    const writeCodexTierLane = spawnSync(
+      process.execPath,
+      [join(setupDir, "config.mjs"), "write", "--scope", "global", codexTierLaneFile],
+      { encoding: "utf8", env: process.env },
+    );
+    const codexTierLaneOut = join(cfgRepo, "out-lane-codex-service-tier");
+    const codexTierLaneArgsFile = join(cfgRepo, "args-lane-codex-service-tier.json");
+    mkdirSync(codexTierLaneOut, { recursive: true });
+    const codexTierLaneRun = spawnSync(
+      process.execPath,
+      [
+        h.relayPath("codex"),
+        "--brief", laneBrief,
+        "--cd", cfgRepo,
+        "--out-dir", codexTierLaneOut,
+        "--lane", "codex-fast",
+      ],
+      { encoding: "utf8", env: { ...fleetEnv, SMOKE_MODE: "capture", SMOKE_ARGS_FILE: codexTierLaneArgsFile } },
+    );
+    const codexTierLaneArgs = existsSync(codexTierLaneArgsFile)
+      ? JSON.parse(readFileSync(codexTierLaneArgsFile, "utf8"))
+      : [];
+    h.check("relay --lane: Codex serviceTier dial is forwarded",
+      writeCodexTierLane.status === 0 &&
+        codexTierLaneRun.status === 0 &&
+        h.pair(codexTierLaneArgs, "-c", "service_tier=fast") &&
+        h.result(codexTierLaneOut).serviceTier === "fast");
+
+    const codexTierOverrideOut = join(cfgRepo, "out-lane-codex-service-tier-override");
+    const codexTierOverrideArgsFile = join(cfgRepo, "args-lane-codex-service-tier-override.json");
+    mkdirSync(codexTierOverrideOut, { recursive: true });
+    const codexTierOverrideRun = spawnSync(
+      process.execPath,
+      [
+        h.relayPath("codex"),
+        "--brief", laneBrief,
+        "--cd", cfgRepo,
+        "--out-dir", codexTierOverrideOut,
+        "--lane", "codex-fast",
+        "--service-tier", "flex",
+      ],
+      { encoding: "utf8", env: { ...fleetEnv, SMOKE_MODE: "capture", SMOKE_ARGS_FILE: codexTierOverrideArgsFile } },
+    );
+    const codexTierOverrideArgs = existsSync(codexTierOverrideArgsFile)
+      ? JSON.parse(readFileSync(codexTierOverrideArgsFile, "utf8"))
+      : [];
+    h.check("relay --lane: explicit --service-tier wins over the lane dial",
+      codexTierOverrideRun.status === 0 &&
+        h.pair(codexTierOverrideArgs, "-c", "service_tier=flex") &&
+        !codexTierOverrideArgs.includes("service_tier=fast") &&
+        h.result(codexTierOverrideOut).serviceTier === "flex");
+    spawnSync(process.execPath, [join(setupDir, "config.mjs"), "write", "--scope", "global", goodFile], {
+      encoding: "utf8",
+      env: process.env,
+    });
 
     const codexResumeOut = join(cfgRepo, "out-lane-codex-resume");
     const codexResumeArgsFile = join(cfgRepo, "args-lane-codex-resume.json");

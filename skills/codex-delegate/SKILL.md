@@ -68,6 +68,7 @@ node "<skill-dir>/scripts/relay.mjs" --brief brief.txt --cd /path/to/repo
 # untrusted checkout (skip project AGENTS.md):  add --no-project-doc  (again on every resume)
 # subagent defaults:                        add --subagent-model <name> --subagent-effort <level>  (again on every resume)
 # web search mode (disabled|cached|indexed|live): add --web-search live  (again on every resume)
+# Codex service tier (e.g. fast):           add --service-tier <tier>
 # network inside the sandbox (gh, curl, installs): add --network-access  (on resume: --sandbox workspace-write --network-access)
 # continue the exact Codex session:         add --session <threadId>  (from result.json; send only the delta brief)
 # fallback when no thread id is available:  add --resume-last
