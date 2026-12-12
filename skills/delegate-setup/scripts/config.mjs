@@ -304,6 +304,12 @@ function validateDialValue(implementer, field, value, laneName, label) {
     }
     return null;
   }
+  if (field === "serviceTier") {
+    if (!/^[a-z][a-z0-9-]*$/i.test(value)) {
+      return `${label}: lane ${laneName}.serviceTier must be a bare token`;
+    }
+    return null;
+  }
   if (field === "sandbox") {
     if (implementer === "codex" && !CODEX_SANDBOX.includes(value)) {
       return `${label}: lane ${laneName}.sandbox must be one of: ${CODEX_SANDBOX.join(", ")}`;

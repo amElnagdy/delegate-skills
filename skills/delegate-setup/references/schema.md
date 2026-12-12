@@ -109,7 +109,7 @@ later-edited project config fails closed until it is reviewed and written again 
 | --- | --- | --- | --- |
 | `claude` | claude-delegate | `claude` | model, effort, timeout, readOnly |
 | `cline` | cline-delegate | `cline` | provider, model, timeout |
-| `codex` | codex-delegate | `codex` | model, effort, sandbox, timeout, readOnly |
+| `codex` | codex-delegate | `codex` | model, effort, serviceTier, sandbox, timeout, readOnly |
 | `commandcode` | commandcode-delegate | `cmd` | model, effort, timeout, readOnly |
 | `mcode` | mcode-delegate | `mcode` | model, effort, timeout, readOnly |
 | `opencode` | opencode-delegate | `opencode` | model, **variant**, timeout, readOnly |
@@ -139,6 +139,9 @@ TRAE CLI (`traecli`) is a fork of the OpenAI Codex CLI. Its `sandbox` dial
 (`read-only`/`workspace-write`/`danger-full-access`) governs autonomy, alongside the
 `--permission-mode` dial (`default`/`bypass_permissions`/`auto`); traecli exposes no `effort` or
 `variant`, so reasoning intensity is not a `trae` lane dial.
+
+Codex `serviceTier` is passed to Codex as `-c service_tier=<tier>`; any bare token is accepted because
+Codex and the account own the supported tiers.
 
 OpenCode uses `variant` for reasoning intensity, not `effort`. Do not write `effort` on an `opencode` lane.
 Muse `effort` is `--reasoning-effort` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`). Muse `--provider echo|meta` is relay-only — do not write `provider` on a `muse` lane.

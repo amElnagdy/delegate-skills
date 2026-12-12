@@ -12,7 +12,7 @@
  * Node built-ins only. No network, credentials, or telemetry.
  */
 
-/** @typedef {"model"|"effort"|"variant"|"timeout"|"readOnly"|"sandbox"|"permissionMode"|"force"|"provider"} Dial */
+/** @typedef {"model"|"effort"|"variant"|"timeout"|"readOnly"|"sandbox"|"permissionMode"|"force"|"provider"|"serviceTier"} Dial */
 
 /**
  * @type {readonly {
@@ -107,7 +107,7 @@ export const IMPLEMENTERS = Object.freeze([
       entry: "file",
       match: /^rollout-.*\.jsonl$/,
     },
-    supports: ["model", "effort", "sandbox", "timeout", "readOnly"],
+    supports: ["model", "effort", "serviceTier", "sandbox", "timeout", "readOnly"],
     winShell: true,
   },
   {
@@ -541,4 +541,5 @@ export const ALL_DIALS = Object.freeze([
   "permissionMode",
   "force",
   "provider",
+  "serviceTier",
 ]);
