@@ -78,6 +78,7 @@ export async function runClaude(h) {
         `${shell}(git * push)`,
         `${shell}(claude *)`,
         `${shell}(*claude-delegate*)`,
+        `${shell}(*-delegate/scripts/relay.mjs*)`,
       ];
       h.check("claude success: Claude.ai connectors disabled",
         profile.disableClaudeAiConnectors === true);
