@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual as equal } from "node:util";
 
@@ -223,6 +223,53 @@ export async function runCodexOutDir(h) {
     && result(b)?.status === "completed" && equal(snapshot(a), before));
 
   if (h.WIN) {
+    const pct = join(h.scratch, "pct");
+    const literal = join(pct, "%SMOKE_PCT%");
+    const control = join(pct, "control", "run");
+    const other = join(pct, "other", "run");
+    let confined = false;
+    try {
+      const scratch = realpathSync(h.scratch);
+      // Only the placeholder below may expand in the shell command.
+      if (!/[%!"]/.test(h.scratch) && realpathSync(root) === join(scratch, "codex-out-dir")) {
+        mkdirSync(pct);
+        mkdirSync(control, { recursive: true });
+        mkdirSync(other, { recursive: true });
+        confined = realpathSync(control) === join(scratch, "pct", "control", "run")
+          && realpathSync(other) === join(scratch, "pct", "other", "run");
+      }
+    } catch (error) {
+      console.error("Windows percent fixture could not verify confinement", error.message);
+    }
+    check("Windows percent confinement", confined);
+    if (!confined) {
+      check("Windows percent control", false);
+      check("Windows percent", false);
+      check("Windows percent preflight", false);
+      check("Windows percent dispatch", false);
+    } else {
+      const controlFile = join(control, "final.txt");
+      const otherFile = join(other, "final.txt");
+      const seed = "other bytes\n";
+      writeFileSync(controlFile, seed, { flag: "wx" });
+      writeFileSync(otherFile, seed, { flag: "wx" });
+
+      const out = join(literal, "run");
+      const mode = "codex-gated-final";
+      const extra = { SMOKE_FINAL_TEXT: "overwritten", SMOKE_READY_FILE: undefined, SMOKE_RELEASE_FILE: undefined };
+      const probe = spawnSync('codex exec -o "' + join(out, "final.txt") + '" -', {
+        shell: true, cwd: root, timeout: 30_000,
+        env: { ...h.baseEnv, ...extra, SMOKE_MODE: mode, SMOKE_PCT: "control", SMOKE_ARGS_FILE: undefined },
+      });
+      check("Windows percent control", probe.status === 0 && read(controlFile) === "overwritten\n" && read(otherFile) === seed);
+
+      const f = fixture("percent", { out, mode, extra: { ...extra, SMOKE_PCT: "other" } });
+      const r = sync(f);
+      check("Windows percent", r.status === 2 && r.stderr.includes("percent signs")
+        && read(otherFile) === seed && !existsSync(literal));
+      markers("Windows percent", f, false);
+    }
+
     for (const [name, component, diagnostic] of [
       ["bang", "bang!x", "exclamation marks"], ["quote", 'q"x', "double quotes"],
     ]) {
