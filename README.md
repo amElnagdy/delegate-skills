@@ -397,8 +397,14 @@ Per skill — platform, CLI version, and what the run exercised:
   Codex to run `winget`, which lives only under `WindowsApps`, and both the PATH lookup and the
   absolute path failed inside the sandbox with "The file cannot be accessed by the system" while
   the same binary ran normally outside it. No Store `pwsh` is installed here, so the shell-launch
-  form of that denial (`0xC0070005` on every command) rests on the report in issue #116. No Linux
-  run is recorded.
+  form of that denial (`0xC0070005` on every command) rests on the report in issue #116. Windows 11,
+  `codex` codex-cli 0.177.1: a fresh dispatch with `--read-only --isolated --windows-sandbox
+  elevated` through a fleet lane, then a `--session <id>` resume with the same flags and a new
+  `--out-dir`. Each turn ran one shell command successfully inside the sandbox and returned the
+  random marker from a file in a throwaway repo; both ended `status: "completed"`, exit 0,
+  `touchedFiles: []`, and the resume stayed on the same thread. The run did not test the effect of
+  `--disable apps`. The `--out-dir` refusals are contract-tested with a fake CLI. No Linux run is
+  recorded.
 - `muse-delegate` — macOS, Muse Code 1.4.7: a fresh write dispatch against a throwaway repo
   created only the briefed file (`touchedFiles` reported exactly it, `status: "completed"`, exit 0,
   a `sessionId` captured); a `--session <id>` continuation in that same session appended the briefed

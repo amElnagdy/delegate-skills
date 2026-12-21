@@ -150,7 +150,8 @@ export async function runCodexOutDir(h) {
     const r = await child.done;
     const brief = planted === "brief.txt";
     check("plant " + name, ready && r.status === 2
-      && (brief ? r.stderr.includes("claimed by another relay run") : r.stderr.includes("changed while it was being claimed") && r.stderr.includes(planted))
+      && (brief ? r.stderr.includes("claimed by another relay run") : r.stderr.includes("changed while it was being claimed")
+        && r.stderr.includes("(found: " + planted + ")"))
       && equal(names(f.out), brief ? ["brief.txt"] : ["brief.txt", planted].sort())
       && read(join(f.out, planted)) === "foreign\n" && (brief || read(join(f.out, "brief.txt")) === f.brief));
     if (ready) markers("plant " + name, f, false);
@@ -159,6 +160,19 @@ export async function runCodexOutDir(h) {
       check("plant " + name + " dispatch", false);
     }
   }
+
+  for (const [name, nth] of [["initial read failure", "1"], ["re-check read failure", "2"]]) {
+    const f = fixture(name, { extra: { NODE_OPTIONS: claim, SMOKE_READDIR_FAIL: nth } });
+    mkdirSync(f.out);
+    f.env.SMOKE_READDIR_FAIL_DIR = f.out;
+    const r = sync(f);
+    check(name + " diagnostic", r.status === 2 && r.stderr.startsWith("relay:") && r.stderr.includes(f.out)
+      && r.stderr.includes("EACCES") && !/\n\s+at /.test(r.stderr) && (nth === "1" || r.stderr.includes("left in place")));
+    check(name + " retained files", nth === "1" ? equal(names(f.out), [])
+      : equal(names(f.out), ["brief.txt"]) && read(join(f.out, "brief.txt")) === f.brief);
+    markers(name, f, false);
+  }
+
   for (const [name, hook, fragments, forbidden, remaining] of [
     ["brief failure", "SMOKE_BRIEF_WRITE_FAIL", ["could not write brief.txt", "ENOSPC", "may remain"], "claimed by another relay run", ["brief.txt"]],
     ["first log failure", "SMOKE_EVENTS_OPEN_FAIL", ["could not create events.jsonl", "EACCES", "already created (brief.txt)", "left in place"], "stderr.txt", ["brief.txt"]],
@@ -184,7 +198,20 @@ export async function runCodexOutDir(h) {
   rotate.env.SMOKE_READY_FILE = join(rotate.dir, "ready");
   rotate.env.SMOKE_RELEASE_FILE = join(rotate.dir, "release");
   const child = start(rotate);
-  const rotateReady = await atGate("descriptor", [child], () => existsSync(rotate.env.SMOKE_READY_FILE));
+  // The fake signals readiness after writing to its pipe. Wait for the relay to log those bytes before taking a snapshot.
+  const rotateReady = await atGate("descriptor", [child], () => existsSync(rotate.env.SMOKE_READY_FILE)
+    && read(join(rotate.out, "stderr.txt")) === "gated: before release\n");
+  if (rotateReady) {
+    const resume = fixture("descriptor resume", { out: rotate.out, flags: ["--session", "thread-abc"] });
+    const before = snapshot(rotate.out);
+    const r = sync(resume);
+    check("descriptor resume", r.status === 2 && r.stderr.includes("not empty") && equal(snapshot(rotate.out), before));
+    markers("descriptor resume", resume, false);
+  } else {
+    check("descriptor resume", false);
+    check("descriptor resume preflight", false);
+    check("descriptor resume dispatch", false);
+  }
   let rotated = false;
   if (rotateReady) {
     try {

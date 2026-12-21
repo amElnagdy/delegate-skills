@@ -644,6 +644,9 @@ if (["omp-success", "omp-error"].includes(process.env.SMOKE_MODE)) {
     }));
   }
   process.exit(0);
+} else if (process.env.SMOKE_MODE === "codex-rejects-flag") {
+  fs.writeSync(2, "error: unexpected argument '--disable' found\n");
+  process.exit(2);
 } else if (process.env.SMOKE_MODE === "codex-gated-final") {
   if (process.env.SMOKE_ARGS_FILE) fs.writeFileSync(process.env.SMOKE_ARGS_FILE, JSON.stringify(args));
   const output = args.indexOf("-o");

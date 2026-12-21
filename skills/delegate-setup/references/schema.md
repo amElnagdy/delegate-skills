@@ -109,7 +109,7 @@ later-edited project config fails closed until it is reviewed and written again 
 | --- | --- | --- | --- |
 | `claude` | claude-delegate | `claude` | model, effort, timeout, readOnly |
 | `cline` | cline-delegate | `cline` | provider, model, timeout |
-| `codex` | codex-delegate | `codex` | model, effort, sandbox, timeout, readOnly |
+| `codex` | codex-delegate | `codex` | model, effort, sandbox, timeout, readOnly, isolated |
 | `commandcode` | commandcode-delegate | `cmd` | model, effort, timeout, readOnly |
 | `mcode` | mcode-delegate | `mcode` | model, effort, timeout, readOnly |
 | `opencode` | opencode-delegate | `opencode` | model, **variant**, timeout, readOnly |
@@ -141,7 +141,11 @@ OpenCode lanes **require** `model` in `provider/model` form, with a non-empty pr
 `/` and at least one non-`/` character after it. Cline accepts `provider` and `model` as separate
 dials and does not impose that shape.
 
-Boolean dials: `readOnly`, `force`. All other dials are non-empty strings. Duration strings for
+Only `codex` supports `isolated`: `true` dispatches with `--ignore-user-config` and `--disable apps`,
+like the relay's `--isolated`. `--windows-sandbox` is relay-only, not a lane dial: when you select a
+Windows backend, pass it to the relay on every dispatch, resumes included.
+
+Boolean dials: `readOnly`, `force`, `isolated`. All other dials are non-empty strings. Duration strings for
 `timeout` use `h`/`m`/`s` (e.g. `30m`) and must fit the relay watchdog ceiling (~24.8 days).
 Do not combine `readOnly: true` with a write-capable `sandbox` / `permissionMode` / `force`.
 `model` / `provider` / OpenCode `variant` must match the bound relay’s token rules (e.g. Claude

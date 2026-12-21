@@ -12,12 +12,12 @@ export function runCodexIsolation(h) {
   for (const file of ["claim-gate.cjs", "fixed-clock.cjs"]) {
     copyFileSync(join(h.testDir, "fixtures", file), join(work, file));
   }
-  function invoke(name, flags) {
+  function invoke(name, flags, mode = "capture") {
     const out = join(work, name);
     const capture = join(work, name + ".json");
     const run = spawnSync(process.execPath,
       [h.relayPath("codex"), "--brief", h.briefPath, "--cd", work, "--out-dir", out, ...flags],
-      { env: { ...h.baseEnv, SMOKE_MODE: "capture", SMOKE_ARGS_FILE: capture }, encoding: "utf8", timeout: 30_000 });
+      { env: { ...h.baseEnv, SMOKE_MODE: mode, SMOKE_ARGS_FILE: capture }, encoding: "utf8", timeout: 30_000 });
     const args = existsSync(capture) ? JSON.parse(readFileSync(capture, "utf8")) : [];
     const result = existsSync(join(out, "result.json")) ? h.result(out) : null;
     return { ...run, args, result, out };
@@ -91,6 +91,12 @@ export function runCodexIsolation(h) {
       && (values.length ? run.stderr.includes("expected: elevated, unelevated") : run.stderr.includes("requires a value"))
       && !/unknown option/.test(run.stderr) && !existsSync(run.out));
   }
+  const invalidFirst = invoke("invalid first backend", [
+    "--windows-sandbox", "--read-only", "--windows-sandbox", "elevated",
+  ]);
+  h.check("isolation: invalid first backend before valid backend", invalidFirst.status === 2
+    && invalidFirst.stderr.includes('invalid --windows-sandbox "--read-only" (expected: elevated, unelevated)')
+    && !existsSync(invalidFirst.out) && !existsSync(invalidFirst.out + ".json"));
   for (const [flags, override] of [
     [["--no-project-doc"], "project_doc_max_bytes=0"],
     [["--web-search", "live"], "web_search=live"],
@@ -116,7 +122,15 @@ export function runCodexIsolation(h) {
     const i = args.indexOf("-o");
     return i >= 0 && args[i + 1]?.replace(/^"(.*)"$/, "$1") === join(out, "final.txt") && args.at(-1) === "-";
   });
+  const rejected = invoke("rejected flag", ["--isolated"], "codex-rejects-flag");
+  h.check("isolation: Codex rejected flag", rejected.status === 2 && rejected.result?.status === "failed"
+    && rejected.result.exitCode === 2 && rejected.result.isolated === true
+    && rejected.result.stderrTail?.includes("error: unexpected argument '--disable' found"));
+
   const help = invoke("help", ["--help"]);
   h.check("isolation: help", help.status === 0
     && ["--isolated", "--no-isolated", "--windows-sandbox", "missing or empty"].every((text) => help.stdout.includes(text)));
+  for (const flag of ["--isolated", "--no-isolated", "--windows-sandbox"]) {
+    h.check("isolation: help option " + flag, help.stdout.split(/\r\n|[\r\n]/).some((line) => line.trimStart().split(/\s+/, 1)[0] === flag));
+  }
 }

@@ -48,17 +48,22 @@ Options:
 | `--clean-env` | Pass only runtime basics (`PATH`, home, locale, temp, `CODEX_HOME`, and Windows equivalents) to Codex and its version preflight. This changes inherited variables only; it does not protect files or other same-user secrets. |
 | `--keep-env <name>` | Keep one additional variable under `--clean-env`; repeat for each required environment-backed auth, custom-provider credential, proxy, certificate, or MCP variable. The name must be set and use portable environment-variable syntax. |
 | `--no-project-doc` | Do not load project `AGENTS.md` docs (including `AGENTS.override.md` and fallback filenames), passed as `-c project_doc_max_bytes=0`. Codex's user-level instructions in `CODEX_HOME` still load. Use it to review an untrusted checkout whose own `AGENTS.md` could steer the reviewer. Pass it again on every resume: Codex does not carry it into a resumed turn. |
+| `--ignore-user-config` | Do not load Codex user config, passed to Codex as `--ignore-user-config`. Authentication still uses `CODEX_HOME`. See [Isolation](#isolation). |
+| `--isolated` | `--ignore-user-config` plus `--disable apps`. A fleet lane can set it with `isolated`. Pass it again on every resume. See [Isolation](#isolation). |
+| `--no-isolated` | Turn off isolation set by a fleet lane or an earlier `--isolated` (the last of the two flags wins). A separate `--ignore-user-config` still applies. |
+| `--windows-sandbox <elevated\|unelevated>` | Codex's Windows sandbox backend. The value is validated on every platform; on Windows the relay passes `-c windows.sandbox=<backend>`, elsewhere it omits the override. Not a lane dial. Pass it again on every resume that needs it. See [Isolation](#isolation). |
 | `--skip-git-repo-check` | Allow running outside a git repo. |
 | `--timeout <dur>` | Relay-side watchdog (e.g. `30m`, `2h`); on expiry the child is killed and `result.json` gets `status: "timeout"`. Off by default. |
-| `--out-dir <dir>` | Where artifacts go (default: a fresh dir under the system temp dir). |
+| `--out-dir <dir>` | Where artifacts go (default: a fresh dir under the system temp dir). The directory must be missing or empty; use a new one for every dispatch, resumes included. On Windows the path must not contain percent signs, exclamation marks, or double quotes. |
 
 Artifacts default to the system temp dir on purpose: the repo under review stays clean, so the
 touched-files report shows only Codex's edits and nothing of the helper's own.
 
 `--clean-env` is not a broader security boundary: Codex can still access files and other same-user
 secrets available through `HOME`, `CODEX_HOME`, OS facilities, and the selected sandbox. File- or
-OS-backed auth and normal configuration still load, but direct environment-backed auth
-(`CODEX_API_KEY` or `CODEX_ACCESS_TOKEN`) needs that variable named with `--keep-env`.
+OS-backed auth remains available, and `--clean-env` alone leaves configuration loading unchanged
+(`--ignore-user-config` and `--isolated` each drop the Codex user config). Direct environment-backed
+auth (`CODEX_API_KEY` or `CODEX_ACCESS_TOKEN`) needs that variable named with `--keep-env`.
 `OPENAI_API_KEY` can still matter as a custom-provider credential; provider, proxy, certificate, or
 MCP settings that reference any stripped variable likewise need it named with `--keep-env`. The same
 filtered environment is used for preflight and dispatch.
@@ -126,6 +131,30 @@ sandbox's write limits, so reach for it before `--sandbox danger-full-access`, w
   injection from fetched content and to exfiltration of code or secrets. Turn it on for tasks that
   need it, and treat what Codex fetched as untrusted when you review.
 
+### Isolation
+
+`--isolated` runs Codex without your user config, for runs such as a review that must not start
+the MCP servers defined in it. It passes `--ignore-user-config` and `--disable apps`; the plain
+`--ignore-user-config` flag passes only the first. A fleet lane with `isolated: true` does the same
+as `--isolated`. Neither selects a read-only sandbox: add `--read-only` for a read-only review.
+
+- **The user config is dropped whole.** MCP servers defined there do not start, and the default
+  model, custom providers and Windows sandbox backend set there are ignored too. Name the model
+  with `--model` if the default matters. Authentication still uses `CODEX_HOME`. Project `AGENTS.md`
+  docs still load; add `--no-project-doc` to drop them.
+- **Every resume needs the flags again.** Codex does not carry isolation into a resumed turn: repeat
+  the `--lane` and every explicit flag, such as `--isolated` and `--windows-sandbox`. The lane alone
+  is not enough when it has no `isolated` dial and the first run added `--isolated`.
+- **Name the sandbox on a resume.** An unqualified resume passes no sandbox, and the ignored config
+  supplies none. Use `--read-only`, `--sandbox`, or a lane that sets `sandbox` or `readOnly: true`.
+- **On Windows, name the backend if commands are blocked.** Pass your usual one with
+  `--windows-sandbox elevated` or `unelevated`. Without it Codex can exit `0` with every command
+  blocked. The relay warns on stderr when `--isolated` runs on Windows without a backend under a
+  sandbox other than `danger-full-access`. Plain `--ignore-user-config` drops the backend too, with
+  no warning.
+- **`--disable apps` is accepted; its effect is unverified.** Codex takes it on fresh and resumed
+  runs, but do not rely on it to keep app connectors out of a run.
+
 ## The result
 
 `<out-dir>/result.json` is the contract. Fields:
@@ -141,6 +170,7 @@ sandbox's write limits, so reach for it before `--sandbox danger-full-access`, w
 - `briefPath` / `eventsPath` / `finalPath` — the exact brief relay sent, the raw JSONL event stream, and the final-message file
 - `stderrPath` — the complete stderr stream in `stderr.txt`, including diagnostics omitted from the summary
 - `workdir`, `sandbox`, `model`, `effort`, `webSearch`, `networkAccess`, `resumeLast`, `session`, `cleanEnv`, `keepEnv`, `noProjectDoc`, `startedAt`, `finishedAt` — `sandbox` is the applied mode, or a note that Codex used its active config on an unqualified resume; `session` is the explicit session id, or `null` for fresh and `--resume-last` runs; `keepEnv` records names only, never values; `noProjectDoc` is `true` when the relay passed `-c project_doc_max_bytes=0`; `webSearch` is the mode the relay passed, or `null` when Codex used its configured mode (which may still search); `subagentModel` and `subagentEffort` are the values the relay passed, or `null` when subagents used Codex's own defaults
+- `ignoreUserConfig`, `isolated`, `windowsSandbox` — `ignoreUserConfig` is the effective value, so it is `true` under `--isolated` too; `isolated` is the isolation option this invocation selected, not proof of what `--disable apps` did; `windowsSandbox` is the backend this invocation selected for dispatch, or `null` off Windows or when `--windows-sandbox` was not given. A failed version preflight records it as well, although Codex was not dispatched
 - `stderrTail` — up to 20 nonblank lines from the final 64 KiB of stderr; a partial first line is marked as truncated. Present on every run that did not complete (`failed`, `timeout`, `aborted`), absent on `completed`, `codex_unavailable`, and launch failures. Read `stderrPath` for the complete diagnostics.
 - `error` — present on a launch failure, and on `timeout` and `aborted` runs
 
@@ -155,16 +185,44 @@ The helper blocks until Codex finishes. Back it with whatever your orchestrator 
   then read `result.json`.
 - **Plain shell / other agents:** foreground for short tasks, or background and poll — `node relay.mjs
   … &` in bash/zsh (including Git Bash/WSL), or your shell's equivalent (`Start-Job` in PowerShell,
-  `start /b` in cmd). A run is done when `result.json` exists with a `status`. **But** a pre-run usage
-  error (bad args, empty brief) exits with code 2 *before* writing any file — so check the exit code
-  too, don't only watch for the file. (A missing `codex` binary exits 127 but *does* write a
-  `result.json` with status `codex_unavailable`.)
+  `start /b` in cmd). A run is done when `result.json` exists with a `status`. **But** a usage error
+  (bad args, empty brief) or a refused `--out-dir` exits with code 2 and writes no result for that
+  invocation — so check the exit code too, don't only watch for the file. Use a new `--out-dir` for
+  each dispatch, a resume included; a `result.json` that was there before is never this run's. (A
+  missing `codex` binary exits 127 but *does* write a `result.json` with status
+  `codex_unavailable`.)
 
 Trust the working tree and the process state over any progress display. A run is finished when the
 process has exited and `result.json` is written — not when a status line says so.
 
 ## When a run misbehaves
 
+Every re-dispatch or resume below takes a new `--out-dir`, or omits the flag.
+
+- **exit `2` about `--out-dir` or the run directory:** the relay refused the directory. It started
+  no `codex` process and wrote no `result.json` for this invocation; choose a new directory. The
+  message says why: the directory is not empty or cannot be used, another relay claimed it, it
+  changed during the claim, the path holds a character refused on Windows, or a file could not be
+  created.
+  - **What the rule protects.** The relay requires a missing or empty directory, creates `brief.txt`
+    exclusively, then checks that it is the only entry; the claim is complete when that second check
+    passes. Of two relays on one directory at most one runs, and the other exits `2` without
+    creating or modifying a file. Both guarantees hold for relays that have this rule. The relay
+    creates both logs exclusively and writes their bytes through descriptors to the files it
+    created. It deletes nothing and renames only its own result temporary file.
+  - **What it does not.** A file another process creates after the claim as `final.txt`,
+    `result.json` or `result.json.<relay pid>.tmp` can be replaced or truncated. `eventsPath`,
+    `stderrPath` and `stderrTail` go by path, so they show the replacement if something swaps a log
+    file during the run. A relay from an earlier release of this skill truncates without claiming,
+    so never point both at one directory. The rule assumes that no other process replaces the
+    directory itself at any time during the run, nor `brief.txt` while the relay claims the
+    directory.
+  - **What can stay behind.** A refusal before the brief write, or because `brief.txt` already
+    exists, creates or modifies no file, though the relay may have created an empty directory and
+    missing parents. A failed brief write can leave an empty or partial `brief.txt`. A failed
+    directory re-check or `events.jsonl` open leaves `brief.txt` as this run's only file; a failed
+    `stderr.txt` open leaves an empty `events.jsonl` too. The relay removes nothing, and any
+    remaining entry makes later runs refuse that directory.
 - **`status: codex_unavailable` (exit 127):** `codex` isn't on PATH or isn't found. Install
   (`npm i -g @openai/codex`) and `codex login`, then re-dispatch.
 - **an `error` mentioning `version preflight` (`failed`, or `timeout` at exit 124):** the bounded
@@ -183,8 +241,8 @@ process has exited and `result.json` is written — not when a status line says 
   closed terminal) and forwarded the kill to codex. The result is written before the relay exits;
   inspect the working tree before re-dispatching. On native Windows a hard kill of the relay is
   uncatchable (Node supports no `SIGTERM` handler there), so this status may never get written -
-  a relay process that is gone without a `result.json` is an aborted run; inspect the working
-  tree and `events.jsonl` directly.
+  a relay process that is gone without a `result.json`, and did not exit `2`, is an aborted run;
+  inspect the working tree and `events.jsonl` directly.
 - **`status: failed` with `signal: "SIGKILL"`:** the host ended the child — commonly the OOM killer
   or a supervisor timeout, not an implementer error. Free up host memory or split the task into
   smaller briefs, then re-dispatch.
@@ -210,8 +268,8 @@ what was lost.
 Under the hood the helper runs roughly:
 
 ```bash
-codex exec --json -o <final.txt> -s workspace-write [-m model] [-c model_reasoning_effort=<level>] [-c agents.default_subagent_model=<name>] [-c agents.default_subagent_reasoning_effort=<level>] [-c web_search=<mode>] [-c sandbox_workspace_write.network_access=true] [-c project_doc_max_bytes=0] - < brief.txt   # fresh run
-codex exec [-s mode] resume --last --json -o <final.txt> [-m model] [-c model_reasoning_effort=<level>] [-c agents.default_subagent_model=<name>] [-c agents.default_subagent_reasoning_effort=<level>] [-c web_search=<mode>] [-c sandbox_workspace_write.network_access=true] [-c project_doc_max_bytes=0] - < delta-brief.txt  # resume
+codex exec [--ignore-user-config] --json -o <final.txt> -s <mode> [-m model] [--disable apps] [-c model_reasoning_effort=<level>] [-c agents.default_subagent_model=<name>] [-c agents.default_subagent_reasoning_effort=<level>] [-c web_search=<mode>] [-c sandbox_workspace_write.network_access=true] [-c project_doc_max_bytes=0] [-c windows.sandbox=<backend>] [--skip-git-repo-check] - < brief.txt   # fresh run
+codex exec [--ignore-user-config] [-s mode] resume <id|--last> --json -o <final.txt> [-m model] [--disable apps] [-c model_reasoning_effort=<level>] [-c agents.default_subagent_model=<name>] [-c agents.default_subagent_reasoning_effort=<level>] [-c web_search=<mode>] [-c sandbox_workspace_write.network_access=true] [-c project_doc_max_bytes=0] [-c windows.sandbox=<backend>] [--skip-git-repo-check] - < delta-brief.txt  # resume
 ```
 
 On resume, the helper places an explicit `--sandbox`/`--read-only` or fleet-lane sandbox before the
@@ -225,8 +283,8 @@ Two alternatives exist if you ever want them, but the helper is the recommended 
 - **The openai-codex Claude Code plugin's companion CLI** (`task`/`status`/`result`) — richer job
   tracking if you have that plugin installed. It runs Codex as a background job behind a broker process,
   so you track jobs through `queued`/`running` states; the bundled helper instead spawns `codex`
-  in-process and blocks until completion, so the only state to track is whether `result.json` exists —
-  which is why it's the default here.
+  in-process and blocks until completion, so the only state to track is its exit code and
+  `result.json` — which is why it's the default here.
 
 ## The commit boundary
 

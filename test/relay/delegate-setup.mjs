@@ -36,6 +36,8 @@ export function runCodexLaneIsolation(h) {
   for (const [name, lane, flags, isolated] of [
     ["enabled", { ...codex, isolated: true }, [], true],
     ["disabled by flag", { ...codex, isolated: true }, ["--no-isolated"], false],
+    ["resume", { ...codex, isolated: true }, ["--session", "thread-abc"], true],
+    ["resume disabled by flag", { ...codex, isolated: true }, ["--session", "thread-abc", "--no-isolated"], false],
     ["disabled", { ...codex, isolated: false }, [], false],
     ["enabled by flag", { ...codex, isolated: false }, ["--isolated"], true],
     ["existing lane", codex, [], false],
@@ -50,6 +52,18 @@ export function runCodexLaneIsolation(h) {
       && args.includes("--ignore-user-config") === isolated
       && (isolated ? h.pair(args, "--disable", "apps") : !args.includes("--disable"))
       && (name === "existing lane" || h.result(out).isolated === isolated));
+    if (name === "existing lane") {
+      h.check("lane isolation: existing lane stderr", run.status === 0 && args.length > 0
+        && !run.stderr.includes("--isolated") && !run.stderr.includes("--windows-sandbox"));
+    }
+    if (flags.includes("--session")) {
+      const resume = args.indexOf("resume");
+      const before = args.slice(0, resume);
+      h.check("lane isolation: " + name + " order", run.status === 0 && resume > 0 && args[resume + 1] === "thread-abc"
+        && h.pair(before, "-s", "read-only") && before.includes("--ignore-user-config") === isolated
+        && args.filter((arg) => arg === "--disable").length === Number(isolated)
+        && (!isolated || h.pair(args.slice(resume + 2), "--disable", "apps")));
+    }
   }
 }
 

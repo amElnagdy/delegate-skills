@@ -64,7 +64,8 @@ orchestrators use that same directory — if unsure where it landed, run
 ```bash
 node "<skill-dir>/scripts/relay.mjs" --brief brief.txt --cd /path/to/repo
 # read-only (review/diagnosis, no edits):   add --read-only
-# isolated review (skip ambient MCP/user config): add --ignore-user-config
+# isolated read-only review (skips user config and the MCP servers defined in it):
+#                                           add --read-only --isolated  (repeat both on every resume)
 # untrusted checkout (skip project AGENTS.md):  add --no-project-doc  (again on every resume)
 # subagent defaults:                        add --subagent-model <name> --subagent-effort <level>  (again on every resume)
 # web search mode (disabled|cached|indexed|live): add --web-search live  (again on every resume)
@@ -88,9 +89,11 @@ when it returns:
 - **Plain shell / other agents:** run it in the foreground for short tasks, or background it and poll
   the result file — `… &` in bash/zsh (including Git Bash/WSL), or your shell's equivalent (`Start-Job`
   in PowerShell, `start /b` in cmd). The run is done when `result.json` exists with a `status`. (A
-  pre-run usage error — bad args or an empty brief — instead exits with code 2 and a stderr message and
-  writes no result file, so check the exit code too. A missing `codex` binary exits 127 but *does* write
-  a `result.json` with status `codex_unavailable`.)
+  usage error — bad args or an empty brief — or a refused `--out-dir` instead exits with code 2 and a
+  stderr message and writes no result for that invocation, so check the exit code too. Use a new
+  `--out-dir` for each dispatch, a resume included; a `result.json` that was there before is never this
+  run's. A missing `codex` binary exits 127 but *does* write a `result.json` with status
+  `codex_unavailable`.)
 
 Do not trust progress trackers over reality: a run is finished when `result.json` is written and the
 process has exited. Read the working tree, not a status line. The implementer's full report is
