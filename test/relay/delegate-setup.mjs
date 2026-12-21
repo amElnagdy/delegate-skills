@@ -3,7 +3,58 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { delimiter, join } from "node:path";
 
 // ---- delegate-setup: discover + fleet (fleet lanes) ----
+export function runCodexLaneIsolation(h) {
+  const setup = join(h.testDir, "..", "skills", "delegate-setup", "scripts");
+  const work = join(h.scratch, "codex-isolated-lanes");
+  const configDir = join(work, "delegate-skills");
+  mkdirSync(configDir, { recursive: true });
+  const file = join(configDir, "config.json");
+  const env = { ...h.baseEnv, XDG_CONFIG_HOME: work, HOME: work, USERPROFILE: work };
+  const invoke = (argv, extraEnv = {}) => spawnSync(process.execPath, argv, {
+    cwd: work, encoding: "utf8", timeout: 30_000, env: { ...env, ...extraEnv },
+  });
+  const setLane = (lane) => writeFileSync(file, JSON.stringify({ version: "delegate-fleet.v1", lanes: { "codex-review": lane } }));
+  const codex = { implementer: "codex", readOnly: true };
+  for (const [name, lane, diagnostic] of [
+    ["enabled", { ...codex, isolated: true }, null],
+    ["disabled", { ...codex, isolated: false }, null],
+    ["string", { ...codex, isolated: "yes" }, /isolated must be a boolean/],
+    ["null", { ...codex, isolated: null }, /isolated must be a boolean/],
+    ["number", { ...codex, isolated: 1 }, /isolated must be a boolean/],
+    ["claude", { implementer: "claude", isolated: true }, /does not support isolated/],
+    ["backend", { ...codex, windowsSandbox: "elevated" }, /unknown field "windowsSandbox"/],
+  ]) {
+    setLane(lane);
+    const run = invoke([join(setup, "config.mjs"), "validate", file]);
+    h.check("lane isolation: validate " + name,
+      diagnostic ? run.status === 2 && diagnostic.test(run.stderr) : run.status === 0);
+  }
+  setLane({ ...codex, isolated: true });
+  const resolved = invoke([join(setup, "lane.mjs"), "resolve", "--cwd", work, "--lane", "codex-review", "--implementer", "codex"]);
+  const dials = resolved.status === 0 && JSON.parse(resolved.stdout).dials;
+  h.check("lane isolation: resolve", dials?.isolated === true && dials.sandbox === "read-only");
+  for (const [name, lane, flags, isolated] of [
+    ["enabled", { ...codex, isolated: true }, [], true],
+    ["disabled by flag", { ...codex, isolated: true }, ["--no-isolated"], false],
+    ["disabled", { ...codex, isolated: false }, [], false],
+    ["enabled by flag", { ...codex, isolated: false }, ["--isolated"], true],
+    ["existing lane", codex, [], false],
+  ]) {
+    setLane(lane);
+    const out = join(work, name);
+    const capture = out + ".json";
+    const run = invoke([h.relayPath("codex"), "--cd", work, "--brief", h.briefPath, "--out-dir", out,
+      "--lane", "codex-review", ...flags], { SMOKE_MODE: "capture", SMOKE_ARGS_FILE: capture });
+    const args = existsSync(capture) ? JSON.parse(readFileSync(capture, "utf8")) : [];
+    h.check("lane isolation: " + name, run.status === 0 && args.length > 0 && h.pair(args, "-s", "read-only")
+      && args.includes("--ignore-user-config") === isolated
+      && (isolated ? h.pair(args, "--disable", "apps") : !args.includes("--disable"))
+      && (name === "existing lane" || h.result(out).isolated === isolated));
+  }
+}
+
 export function runDelegateSetup(h) {
+  runCodexLaneIsolation(h);
   const setupDir = join(h.testDir, "..", "skills", "delegate-setup", "scripts");
   for (const script of ["discover.mjs", "config.mjs", "implementers.mjs", "lane.mjs"]) {
     const c = spawnSync(process.execPath, ["--check", join(setupDir, script)], { encoding: "utf8" });
