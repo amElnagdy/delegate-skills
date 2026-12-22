@@ -39,8 +39,9 @@ Code; treat other orchestrators as designed-for, not yet proven.
 3. You are in (or will point `--cd` at) the target git repository.
 
 These checks do not prove that a headless write will be approved. In `--print` mode, Antigravity
-cannot prompt for a write permission and may auto-deny it. The relay detects that denial instead of
-reporting completion, and records the agent mode agy actually ran in (`agentMode` in `result.json`).
+cannot prompt for a write or MCP permission and may auto-deny it. The relay detects that denial
+(from stderr or `agy.log`) instead of reporting completion, and records the agent mode agy actually
+ran in (`agentMode` in `result.json`) plus `deniedTool` when it can name the tool.
 
 ## Choose the implementer model
 
@@ -125,15 +126,21 @@ requests Auto per session with `--settings '{"agentMode":"auto"}'` (merged, neve
 `--mode auto` is not used (print mode checks it before sign-in and falls back to the default mode), nor
 `--mode accept-edits` (it soft-denies the first shell command, even `ls`). Auto availability stays agy's
 call (rollout, account type, platform), and `toolPermission: strict` still makes every tool ask; a
-denial then reports `agentMode` / `toolPermission` in `result.json` naming the cause. Use
-`--dangerously-skip-permissions` only when the human explicitly accepts that Antigravity may
-auto-approve tool permission requests. `--read-only` composes `--sandbox` with
+denial then reports `agentMode` / `toolPermission` in `result.json` naming the cause.
+
+**Auto covers workspace file edits and sandboxed shell, not MCP tools.** Unconfigured MCP calls
+default to Ask; `--print` cannot prompt, so the first `McpTool` is soft-denied (often only in
+`agy.log`, with empty stderr). The relay then reports `status: "failed"` with `deniedTool` and an
+`error` that names `mcp(server/tool)` allow-rules. It does not pass `mcp(*)` or
+`toolPermission: always-proceed` on its own. Use `--dangerously-skip-permissions` only when the human
+explicitly accepts that Antigravity may auto-approve tool permission requests, including MCP.
+`--read-only` composes `--sandbox` with
 `--dangerously-skip-permissions`. The terminal sandbox applies to shell commands. Antigravity's Edit tool can
 modify the working tree, and the relay checks for Git-visible changes after the run.
 Use a disposable working tree when changes must be contained. As a user-facing flag it stays mutually exclusive with
 `--dangerously-skip-permissions`, which alone (without the sandbox) is full access. Use
 `--sandbox` on its own when you want the terminal sandbox enabled for a write run.
-If headless `--print` auto-denies a write, the relay reports `status: "failed"` and exits non-zero.
+If headless `--print` auto-denies a write or MCP tool, the relay reports `status: "failed"` and exits non-zero.
 The relay fingerprints the working tree before and after a `--read-only` run to report
 `readOnlyViolation` in `result.json`. Settings allow-rules do apply to headless `--print` runs, but
 their matching rules and config location vary by `agy` version and platform, so treat a denial as

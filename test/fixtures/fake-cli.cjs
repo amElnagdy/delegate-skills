@@ -1,7 +1,8 @@
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 // A relay whose behavior gates on the probed CLI version (opencode 1.x --variant vs
-// 2.x model#variant) drives the gate by overriding the version string here.
+// 2.x model#variant; vibe --plan-only ask vs plan) drives the gate by overriding
+// the version string here.
 const fakeVersion = process.env.SMOKE_VERSION || "fake-cli 0.0.0-smoke";
 const capturedEnv = () => Object.fromEntries(
   ["PATH", "HOME", "SMOKE_PROVIDER_TOKEN", "SMOKE_SECRET_TOKEN"]
@@ -21,6 +22,14 @@ if (!process.env.SMOKE_MODE) {
 const versionProbe = args.includes("--version") || args[0] === "version" || args[0] === "changelog";
 if (versionProbe && process.env.SMOKE_PREFLIGHT_ENV_FILE) {
   fs.writeFileSync(process.env.SMOKE_PREFLIGHT_ENV_FILE, JSON.stringify(capturedEnv()));
+}
+// devin's relay removes inherited WINDSURF_API_KEY before the version preflight and the
+// dispatch alike; this captures what the child actually saw (with a sentinel that must survive).
+if (versionProbe && process.env.SMOKE_DEVIN_PREFLIGHT_ENV_FILE) {
+  fs.writeFileSync(process.env.SMOKE_DEVIN_PREFLIGHT_ENV_FILE, JSON.stringify({
+    windsurfApiKey: process.env.WINDSURF_API_KEY ?? null,
+    smokeSecretToken: process.env.SMOKE_SECRET_TOKEN ?? null,
+  }));
 }
 if (versionProbe && process.env.SMOKE_PREFLIGHT_PID_FILE) {
   fs.writeFileSync(process.env.SMOKE_PREFLIGHT_PID_FILE, String(process.pid));
@@ -219,6 +228,24 @@ if (process.env.SMOKE_MODE === "agy-permission-denied") {
   console.error('jetski: no output produced — a tool required the "write_file" permission that headless\nmode cannot prompt for, so it was auto-denied. Add an allow-rule under permissions.allow\nin settings.json (e.g. write_file(<target>)). Alternatively, re-run with\n--dangerously-skip-permissions to auto-approve all tools.');
   process.exit(0);
 }
+// #194: Auto-mode print run, first MCP tool. agy.log records the soft-deny; stderr
+// is empty; agy exits 1 with no final message. The connecting variant adds the
+// disabled-but-still-waited MCP server line that delayed the same run.
+if (process.env.SMOKE_MODE === "agy-mcp-soft-deny" || process.env.SMOKE_MODE === "agy-mcp-soft-deny-connecting") {
+  const logAt = args.indexOf("--log-file");
+  if (logAt !== -1) fs.writeFileSync(args[logAt + 1], [
+    "I1117 cli_setting_manager.go:98] CLI settings initialized: permissions=&{Allow:[] Deny:[] Ask:[]}, toolPermission=request-review",
+    "I1117 printmode.go:208] Print mode: starting (promptLength=42, model=\"\", conversationID=\"\")",
+    "I1117 manager.go:1730] SetCycleMode called: auto",
+    ...(process.env.SMOKE_MODE === "agy-mcp-soft-deny-connecting"
+      ? ["I1117 mcp.go:80] MCP: 1 server(s) still connecting after 5m0s: browser"]
+      : []),
+    "I1117 tool_confirmation_manager.go:257] Print mode: soft-denying tool confirmation \"McpTool\" at step 8",
+    "I1117 rpcs_backend.go:799] CancelCascadeInvocation requested",
+    "",
+  ].join("\n"));
+  process.exit(1);
+}
 if (process.env.SMOKE_MODE?.startsWith("agy-abandoned-background")) {
   if (process.env.SMOKE_MODE === "agy-abandoned-background-edit") {
     fs.appendFileSync(process.env.SMOKE_EDIT_FILE, "dispatch edit\n");
@@ -229,10 +256,14 @@ if (process.env.SMOKE_MODE?.startsWith("agy-abandoned-background")) {
     : "terminating 1 background task(s) on exit");
   process.exit(0);
 }
-if (process.env.SMOKE_MODE === "agy-analysis") {
+if (process.env.SMOKE_MODE === "agy-analysis" || process.env.SMOKE_MODE === "agy-mcp-connecting-ok") {
   if (process.env.SMOKE_ARGS_FILE) fs.writeFileSync(process.env.SMOKE_ARGS_FILE, JSON.stringify(args));
   const logAt = args.indexOf("--log-file");
-  if (logAt !== -1) fs.writeFileSync(args[logAt + 1], "fake agy log\n");
+  if (logAt !== -1) {
+    fs.writeFileSync(args[logAt + 1], process.env.SMOKE_MODE === "agy-mcp-connecting-ok"
+      ? "I1117 mcp.go:80] MCP: 1 server(s) still connecting after 5m0s: browser\nfake agy log\n"
+      : "fake agy log\n");
+  }
   console.log("fake agy analysis completed");
   process.exit(0);
 }
@@ -532,7 +563,7 @@ if (["omp-success", "omp-error"].includes(process.env.SMOKE_MODE)) {
         subtype: "init",
         session_id: "cursor-session-1",
         model: "claude-opus-4-8[context=1m,effort=high,fast=false]",
-        permissionMode: args.includes("plan") ? "plan" : "default",
+        permissionMode: args.includes("ask") ? "ask" : args.includes("plan") ? "plan" : "default",
       }));
       console.log(JSON.stringify({
         type: "result",
@@ -618,7 +649,12 @@ if (["omp-success", "omp-error"].includes(process.env.SMOKE_MODE)) {
   process.stdin.on("data", (chunk) => { brief += chunk; });
   process.stdin.on("end", () => {
     const opencodeEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith("OPENCODE_")));
-    fs.writeFileSync(process.env.SMOKE_ARGS_FILE, JSON.stringify({ args, brief, opencodeEnv, emptyConfig: opencodeEnv.OPENCODE_CONFIG_DIR ? fs.existsSync(opencodeEnv.OPENCODE_CONFIG_DIR) && fs.readdirSync(opencodeEnv.OPENCODE_CONFIG_DIR).length === 0 : false }));
+    const configDir = opencodeEnv.OPENCODE_CONFIG_DIR;
+    const pluginDir = configDir ? require("node:path").join(configDir, "plugins") : null;
+    const configPlugins = pluginDir && fs.existsSync(pluginDir)
+      ? Object.fromEntries(fs.readdirSync(pluginDir).filter((name) => /\.(?:js|ts)$/.test(name)).sort().map((name) => [name, fs.readFileSync(require("node:path").join(pluginDir, name), "utf8")]))
+      : null;
+    fs.writeFileSync(process.env.SMOKE_ARGS_FILE, JSON.stringify({ args, brief, opencodeEnv, configPlugins, emptyConfig: configDir ? fs.existsSync(configDir) && fs.readdirSync(configDir).length === 0 : false }));
     const sid = "ses_smoke_opencode";
     const emit = (value) => fs.writeSync(1, `${JSON.stringify(value)}\n`);
     emit({ type: "step_start", sessionID: sid, part: { type: "step-start" } });
@@ -628,6 +664,22 @@ if (["omp-success", "omp-error"].includes(process.env.SMOKE_MODE)) {
     emit({ type: "text", sessionID: sid, part: { id: "prt_2", type: "text", text: " — second segment" } });
     emit({ type: "step_finish", sessionID: sid, part: { type: "step-finish", cost: 0.001 } });
     emit({ type: "step_finish", sessionID: sid, part: { type: "step-finish", cost: 0.0025 } });
+    process.exit(0);
+  });
+} else if (["opencode-v2-tool-run", "opencode-v2-text-only"].includes(process.env.SMOKE_MODE)) {
+  // opencode 2.x event shapes (#147): the final step has no step_finish. A run with one tool
+  // call emits two step_start events but one step_finish; a tool-free run emits only text.
+  const sid = "ses_smoke_opencode_v2";
+  const emit = (value) => fs.writeSync(1, `${JSON.stringify(value)}\n`);
+  process.stdin.resume();
+  process.stdin.on("end", () => {
+    if (process.env.SMOKE_MODE === "opencode-v2-tool-run") {
+      emit({ type: "step_start", sessionID: sid, part: { type: "step-start" } });
+      emit({ type: "tool_use", sessionID: sid, part: { type: "tool", tool: "read" } });
+      emit({ type: "step_finish", sessionID: sid, part: { type: "step-finish", cost: 0.001 } });
+      emit({ type: "step_start", sessionID: sid, part: { type: "step-start" } });
+    }
+    emit({ type: "text", sessionID: sid, part: { id: "prt_1", type: "text", text: "pong" } });
     process.exit(0);
   });
 } else if (["muse-success", "muse-unfinished"].includes(process.env.SMOKE_MODE)) {
@@ -668,6 +720,61 @@ if (["omp-success", "omp-error"].includes(process.env.SMOKE_MODE)) {
   fs.writeSync(1, '{"type":"turn.completed"}');
   fs.writeSync(2, "gated: after release\n");
   process.exit(0);
+} else if (["devin-success", "devin-error", "devin-auth-fail", "devin-quota"].includes(process.env.SMOKE_MODE)) {
+  const argValue = (flag) => {
+    const index = args.indexOf(flag);
+    return index === -1 ? null : args[index + 1];
+  };
+  const briefPath = argValue("--prompt-file");
+  const brief = briefPath ? fs.readFileSync(briefPath, "utf8") : "";
+  if (process.env.SMOKE_ARGS_FILE) {
+    fs.writeFileSync(process.env.SMOKE_ARGS_FILE, JSON.stringify({ args, brief, cwd: process.cwd() }));
+  }
+  if (process.env.SMOKE_CAPTURE_FILE) {
+    fs.writeFileSync(process.env.SMOKE_CAPTURE_FILE, JSON.stringify({
+      windsurfApiKey: process.env.WINDSURF_API_KEY ?? null,
+      smokeSecretToken: process.env.SMOKE_SECRET_TOKEN ?? null,
+    }));
+  }
+  const exportPath = argValue("--export");
+  if (exportPath && process.env.SMOKE_MODE === "devin-success") {
+    fs.writeFileSync(exportPath, JSON.stringify({ schema_version: "ATIF-v1.7", session_id: "devin-fake-session" }));
+  }
+  const mode = process.env.SMOKE_MODE;
+  if (mode === "devin-success") {
+    if (process.env.SMOKE_WRITE_FILE) fs.writeFileSync(process.env.SMOKE_WRITE_FILE, "written by fake devin\n");
+    console.log("fake devin completed");
+    process.exit(0);
+  }
+  if (mode === "devin-auth-fail") {
+    console.error("not logged in. run `devin auth login` and try again");
+    process.exit(1);
+  }
+  if (mode === "devin-quota") {
+    console.error("error: rate limit exceeded (429) — quota exhausted");
+    process.exit(1);
+  }
+  if (mode === "devin-error") {
+    console.error("error: the model returned an error");
+    process.exit(1);
+  }
+} else if (process.env.SMOKE_MODE === "devin-abort-flush") {
+  // Emits the final report and the ATIF export only when SIGTERM arrives, so the relay's
+  // abort grace window is the only chance to capture either (POSIX-only: the abort path
+  // needs a catchable SIGTERM).
+  if (process.env.SMOKE_PID_FILE) fs.writeFileSync(process.env.SMOKE_PID_FILE, String(process.pid));
+  const exportAt = args.indexOf("--export");
+  process.on("SIGTERM", () => {
+    if (exportAt !== -1 && args[exportAt + 1]) {
+      fs.writeFileSync(args[exportAt + 1], JSON.stringify({
+        schema_version: "ATIF-v1.7",
+        session_id: "devin-shutdown-session",
+      }));
+    }
+    console.log("flushed during shutdown");
+    process.exit(0);
+  });
+  setInterval(() => {}, 1000);
 } else {
   process.stdin.resume();
   const grandProgram = process.env.SMOKE_GRAND_IGNORES_SIGTERM

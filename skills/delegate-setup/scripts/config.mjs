@@ -39,6 +39,7 @@ import {
   OMP_THINKING,
   CODEX_SANDBOX,
   CONFIG_VERSION,
+  DEVIN_PERMISSION,
   GROK_SANDBOX,
   IMPLEMENTER_BY_KEY,
   LANE_NAME,
@@ -245,6 +246,14 @@ function validateAutonomyConsistency(implementer, lane, laneName, label) {
   if (implementer === "cursor" && lane.force === true) {
     return `${label}: lane ${laneName}: readOnly contradicts force true`;
   }
+  if (
+    implementer === "devin" &&
+    typeof lane.permissionMode === "string" &&
+    lane.permissionMode !== "normal" &&
+    lane.permissionMode !== "auto"
+  ) {
+    return `${label}: lane ${laneName}: readOnly contradicts permissionMode ${JSON.stringify(lane.permissionMode)}`;
+  }
   return null;
 }
 
@@ -312,6 +321,9 @@ function validateDialValue(implementer, field, value, laneName, label) {
   if (field === "permissionMode" && implementer === "zcode" && !ZCODE_MODE.includes(value)) {
     return `${label}: lane ${laneName}.permissionMode must be one of: ${ZCODE_MODE.join(", ")}`;
   }
+  if (field === "permissionMode" && implementer === "devin" && !DEVIN_PERMISSION.includes(value)) {
+    return `${label}: lane ${laneName}.permissionMode must be one of: ${DEVIN_PERMISSION.join(", ")}`;
+  }
   if (field === "variant") {
     // The variant may reach a win32 shell:true launch (opencode 1.x --variant); reject cmd metacharacters.
     if (!MODEL_TOKEN.shellSafe.test(value)) {
@@ -354,6 +366,9 @@ function validateModelOrProvider(implementer, field, value, laneName, label) {
     // muse's relay token-validates --model the same shell-safe way (flag-injection
     // defense; its launch uses no shell on any platform).
     implementer === "muse" ||
+    // devin's relay token-validates --model the same way (flag-injection defense;
+    // its launch uses no shell on any platform).
+    implementer === "devin" ||
     // codex (and any other win32 shell:true relay) must not accept cmd metacharacters in -m.
     implementer === "codex" ||
     IMPLEMENTER_BY_KEY[implementer]?.winShell

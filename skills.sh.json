@@ -23,7 +23,9 @@
         "warp-delegate",
         "zcode-delegate",
         "commandcode-delegate",
-        "mcode-delegate"
+        "mcode-delegate",
+        "devin-delegate",
+        "trae-delegate"
       ]
     },
     {

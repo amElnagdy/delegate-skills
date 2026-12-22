@@ -101,8 +101,11 @@ In `--prompt` mode the relay always sets the agent profile explicitly:
 | Relay flag | What Vibe gets | Use when |
 | --- | --- | --- |
 | *(default)* | `--agent accept-edits` | Normal implementation — built-in file edits are approved |
-| `--plan-only` | `--agent plan` | Read-only review, exploration, or planning |
+| `--plan-only` | `--agent ask` on Vibe 3.x; `--agent plan` on older Vibe | Read-only review, exploration, or planning |
 | `--full-access` | `--agent auto-approve` | Explicitly authorized runs that need arbitrary shell/tools |
+
+Vibe 3.0 removed the builtin `plan` agent. `--plan-only` follows the probed `vibe --version` and
+passes `ask` on 3.x, which refuses tools that need approval in a headless run.
 
 Default mode lets Vibe edit files inside the target worktree. Approval-gated shell commands,
 including most project gates, are denied headlessly; the orchestrator runs the gates.
