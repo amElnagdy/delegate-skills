@@ -25,7 +25,8 @@
  * Default mode uses Vibe's `accept-edits` agent, which auto-approves its
  * built-in file edits while other tools remain unapproved in headless mode.
  * `--full-access` explicitly opts into `auto-approve`; `--plan-only` selects
- * Vibe's read-only `plan` agent.
+ * Vibe's read-only `ask` agent on Vibe 3.x (`plan` was removed in 3.0) and
+ * the `plan` agent on older Vibe.
  *
  * Upstream Vibe works on Windows but officially supports and targets UNIX. This
  * repository has not smoke-tested the relay's native Windows launch.
@@ -46,7 +47,7 @@
  *                            send only the delta brief.
  *   --resume-last            Resume the most recent Vibe session (--continue);
  *                            send only the delta brief.
- *   --plan-only              Use Vibe's read-only plan agent.
+ *   --plan-only              Read-only: --agent ask on Vibe 3.x, plan on older Vibe.
  *   --full-access            Use Vibe's auto-approve agent; all tool executions
  *                            are approved. Mutually exclusive with --plan-only.
  *   --enabled-tools <tool>   Enable only this tool (--enabled-tools). Repeatable.
@@ -378,16 +379,27 @@ function timestamp() {
   return new Date().toISOString().replace(/[:.]/g, "-");
 }
 
-function agentName(opts) {
-  if (opts.planOnly) return "plan";
+// Vibe 3.0 removed the builtin `plan` agent (`Error: Agent 'plan' was removed
+// in Vibe 3.0. Use 'ask' or a custom agent`) and maps that removal to the
+// `ask` approval policy. The version preflight already probed `vibe --version`
+// (clap/Python both print `vibe <semver>`), so --plan-only gates on it the
+// same way opencode-delegate gates --variant. An unparseable string falls
+// back to `plan` — the agent every pre-3.0 line accepted.
+function vibeUsesAskAgent(version) {
+  const match = /(\d+)(?:\.\d+)*/.exec(String(version || ""));
+  return match !== null && Number(match[1]) >= 3;
+}
+
+function agentName(opts, version) {
+  if (opts.planOnly) return vibeUsesAskAgent(version) ? "ask" : "plan";
   if (opts.fullAccess) return "auto-approve";
   return "accept-edits";
 }
 
-function buildArgv(opts, brief) {
+function buildArgv(opts, brief, version) {
   const argv = [
     "--output", "streaming",
-    "--agent", agentName(opts),
+    "--agent", agentName(opts, version),
     "--trust",
   ];
   if (opts.maxTurns != null) argv.push("--max-turns", String(opts.maxTurns));
@@ -452,7 +464,7 @@ function makeResultWriter(opts, version, run) {
       laneSource: opts.laneSource,
       tool: "vibe",
       workdir: opts.cd,
-      agent: agentName(opts),
+      agent: agentName(opts, version),
       maxTurns: opts.maxTurns,
       maxPrice: opts.maxPrice,
       maxTokens: opts.maxTokens,
@@ -537,8 +549,8 @@ function installPreflightSignalHandlers(opts, run, writeResult) {
   };
 }
 
-function dispatchToVibe(opts, brief, run, writeResult, onReady) {
-  const child = spawn("vibe", buildArgv(opts, brief), {
+function dispatchToVibe(opts, brief, run, writeResult, onReady, version) {
+  const child = spawn("vibe", buildArgv(opts, brief, version), {
     cwd: opts.cd,
     stdio: ["ignore", "pipe", "pipe"],
     detached: process.platform !== "win32",
@@ -726,7 +738,7 @@ async function main() {
     clearPreflightSignals();
     return reportVersionFailure(opts, writeResult, run, probe.error, timeoutMs);
   }
-  dispatchToVibe(opts, brief, run, writeResult, clearPreflightSignals);
+  dispatchToVibe(opts, brief, run, writeResult, clearPreflightSignals, probe.version);
 }
 
 function printSummary(result, resultPath) {

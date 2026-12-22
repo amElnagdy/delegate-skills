@@ -2,14 +2,15 @@
 
 This repo is a [Skills CLI](https://github.com/vercel-labs/skills) package of **delegation skills** —
 skills that let an orchestrating agent drive a separate CLI coding agent as an implementer, then review
-and land the result. Twenty implementer skills ship today: `claude-delegate` (Claude Code),
+and land the result. Twenty-two implementer skills ship today: `claude-delegate` (Claude Code),
 `cline-delegate` (Cline CLI), `codex-delegate` (OpenAI Codex), `opencode-delegate` (OpenCode),
 `agy-delegate` (Google Antigravity), `grok-delegate` (Grok Build), `kimi-delegate` (Kimi Code),
 `muse-delegate` (Muse Code),
 `qoder-delegate` (Qoder CLI), `vibe-delegate` (Mistral Vibe), `cursor-delegate` (Cursor Agent CLI),
 `pi-delegate` (Pi CLI), `omp-delegate` (Oh My Pi), `aider-delegate` (Aider), `copilot-delegate` (GitHub Copilot CLI),
 `warp-delegate` (Warp Agent CLI), `zcode-delegate` (Z.AI ZCode), `commandcode-delegate` (Command Code),
-`mcode-delegate` (MiniMax Code), and `codeneter-delegate` (CodeNeter); siblings like
+`mcode-delegate` (MiniMax Code), `devin-delegate` (Devin CLI), `trae-delegate` (TRAE CLI),
+and `codeneter-delegate` (CodeNeter); siblings like
 `gemini-delegate` can be added
 later without renaming the repo. One **utility** skill
 ships alongside them: `delegate-setup` (configure fleet lanes — setup only, never dispatches).
@@ -23,7 +24,7 @@ jargon. Use these terms; don't invent synonyms.
 | --- | --- | --- |
 | **delegate** / **delegation** | the activity, and this skill family | "relay" (as the activity), "hand-off", "offload" |
 | **orchestrator** | the driving agent (Claude Code, …) | "controller", "driver" |
-| **implementer** | the separate agent (Claude, Cline, Codex, OpenCode, Antigravity, Grok, Kimi, Muse, Qoder, Vibe, Cursor, Pi, Oh My Pi, Aider, Copilot, Warp, ZCode, Command Code, MiniMax Code, CodeNeter) | "worker", "sub-agent", "executor" |
+| **implementer** | the separate agent (Claude, Cline, Codex, OpenCode, Antigravity, Grok, Kimi, Muse, Qoder, Vibe, Cursor, Pi, Oh My Pi, Aider, Copilot, Warp, ZCode, Command Code, MiniMax Code, Devin CLI, TRAE, CodeNeter) | "worker", "sub-agent", "executor" |
 | **brief** | the self-contained task spec sent to the implementer | "task file", "the prompt", "the spec" |
 | **gates** | the project's test/lint/build commands | "checks", "CI" |
 | **dispatch** | sending the brief to the implementer | "fire off", "kick off" |
@@ -40,19 +41,21 @@ jargon. Use these terms; don't invent synonyms.
 | `project`, `conversation`, `model`, `permissions`, `sandbox`, `TUI`, `tasks`, `subagents` | Antigravity's own terms — use verbatim when discussing `agy` | don't use `subagents` as a generic synonym for implementer |
 | `session`, `sandbox` (`workspace`/`read-only`/`off`), `permission-mode`, `effort`, `streaming-json` | Grok Build's own terms — use verbatim when discussing `grok` | don't paraphrase them |
 | `session`, `--continue`, `model alias`, `auto permission mode`, `plan mode`, `--yolo` | Kimi Code's own terms — use verbatim when discussing `kimi` | don't paraphrase them |
-| `session`, `--continue`, `--resume`, `plan mode`, `--force`, `--sandbox` (`enabled`/`disabled`), `--trust`, `models` | Cursor Agent's own terms — use verbatim when discussing `cursor-agent` | don't paraphrase them |
+| `session`, `--continue`, `--resume`, `plan mode`, `ask mode`, `--force`, `--sandbox` (`enabled`/`disabled`), `--trust`, `models` | Cursor Agent's own terms — use verbatim when discussing `cursor-agent` | don't paraphrase them |
 | `session`, `--continue`, `--resume`, `permission mode` (`acceptEdits`/`plan`/`bypassPermissions`), `sandbox`, `subagents`, `agent teams`, `background sessions` | Claude Code's own terms — use verbatim when discussing Claude | never use `subagents` as a generic synonym for implementer |
 | `session`, `--json`, `-v` (verbose), `--auto-approve`, `--cwd`, `--model`, `--provider`, `--id` (unsupported by the JSON relay), `--plan`, `--data-dir` / `CLINE_SANDBOX` (sandbox), `-t`/`--timeout` (CLI's own flag) | Cline's own terms — use verbatim when discussing `cline`. The relay's `--timeout` watchdog is a different flag with the same spelling | don't invent a Cline permission-mode enum |
 | `session`, `-c`, `--resume`, `permission mode` (`default`/`accept_edits`/`auto`/`bypass_permissions`/`dont_ask`/`plan`), `print mode`, `stream-json`, `model`, `context window` | Qoder CLI's own terms — use verbatim when discussing Qoder | don't paraphrase them |
 | `agent run`, `conversation` / `--conversation`, `run_id`, `run_url`, `--cwd`, `--output-format ndjson`, `--profile`, `--skill`, `--no-snapshot`, `run-cloud` | Warp Agent CLI's own terms — use verbatim when discussing `oz` | never call `oz` "the warp CLI" in a launch context — `warp` is the interactive TUI and cannot be relayed; don't invent a Warp sandbox or permission-mode enum (`oz agent run` has neither) |
-| `--prompt`, `--output` (`streaming`/`json`/`text`), `--agent` (`plan`/`accept-edits`/`auto-approve`), `--max-turns`, `--max-price`, `--max-tokens`, `--trust`, `--resume`, `--continue`, `--enabled-tools`, `--disabled-tools` | Mistral Vibe's own terms — use verbatim when discussing `vibe` | don't invent a Vibe sandbox enum; `--trust` is not a permission mode |
+| `--prompt`, `--output` (`streaming`/`json`/`text`), `--agent` (`ask`/`accept-edits`/`auto-approve`; `plan` before Vibe 3.0), `--max-turns`, `--max-price`, `--max-tokens`, `--trust`, `--resume`, `--continue`, `--enabled-tools`, `--disabled-tools` | Mistral Vibe's own terms — use verbatim when discussing `vibe` | don't invent a Vibe sandbox enum; `--trust` is not a permission mode; never pass `--agent plan` on Vibe 3.x |
 | `session`, `--continue`, `--session`, `print mode`, `--mode json`, `tools`, `context files`, `project trust` | Pi's own terms — use verbatim when discussing `pi` | don't paraphrase them |
 | `session`, `--continue`, `--resume` / `--session`, `--print`, `--mode json`, `omp models`, `--thinking`, `approvalMode` (`always-ask`/`write`/`yolo`), `--yolo` / `--auto-approve`, `--tools`, `--no-extensions` / `--no-skills` / `--no-rules`, `--max-time`, `--profile` | Oh My Pi's own terms — use verbatim when discussing `omp` | never call `omp` "pi" in a launch context — `pi` is a different CLI (`pi-delegate`); don't invent an omp sandbox enum; `--yolo` is `tools.approvalMode: yolo`, not a permission-mode enum |
 | `--message-file`, `--yes-always`, `--suggest-shell-commands`, `--auto-commits`/`--dirty-commits`, `--dry-run`, `--edit-format`, `--architect`, `--file`/`--read`, `chat history` | Aider's own terms — use verbatim when discussing `aider` | Aider has no sandbox, no permission modes, and no session ids; don't imply any. `--file`/`--read` scope the chat context — never call them a boundary |
 | `session`, `-p`/`--prompt`, `--output-format json` (JSONL), `tools`, `--allow-all-tools`, `mode plan`, `--resume`/`--continue`, `--model`, `--effort`, `copilot login` / env tokens, `sandbox` (experimental, MXC) | GitHub Copilot CLI's own terms — use verbatim when discussing `copilot` | don't paraphrase them |
 | `exec`, `--input -`, `--output-format stream-json`, `--permission` (`smart`/`full`/`off`), `session` / `--session`, `--model` (`provider/model#variant`), `--effort`, `--append-system-prompt-file`, `exec.completed` | MiniMax Code's own terms — use verbatim when discussing `mcode` | never say `mcode exec` has a sandbox or a read-only/plan mode: the relay's `--read-only` is a prompt plus the tripwire, and `smart` already approves writes and deletes headlessly. `ask` is TUI/ACP-only |
+| `--print` (`-p`), `--prompt-file`, `--export` (ATIF), `--permission-mode` (`normal`/`auto`/`accept-edits`/`smart`/`dangerous`/`yolo`/`bypass`), `--sandbox` (Research Preview), `--process-model` (`daemon`/`in-process`), `--respect-workspace-trust`, `--continue` (`-c`), `--resume` (`-r`), `session` / `session_id`, `permission mode`, `autonomous` | Devin CLI's own terms — use verbatim when discussing `devin` | don't call `--sandbox` a permission mode (it selects `autonomous`), and don't imply `normal` is a hard read-only guarantee — it is a tool boundary a config `allow` rule can pre-approve past, hence the tripwire |
 | `run`, `--output-format stream-json`, `--auto`, `--mode` (`agent`/`plan`/`ask`), `--workspace`, `--resume <sessionId>`, `session`, `models`, `whoami`, `autoApprove`, `approvalPolicy` | CodeNeter's own terms — use verbatim when discussing `codeneter` | never say `codeneter run` has a sandbox or a read-only mode: edits run in every `--mode`, and `plan`/`ask` only guide the agent. Approvals off refuses commands and deletions; it is not read-only |
 | `mode` (`build`/`edit`/`plan`/`yolo`), `session` (`sess_…`), `goal` (`--target`), `--attach`, `app-server`, `plugins`, `skills` | ZCode's own terms — use verbatim when discussing `zcode` | don't call `mode` a sandbox or a permission mode; never present `build`/`edit` as usable headlessly |
+| `exec`, `--json`, `-o`/`--output-last-message`, `-C`/`--cd`, `-s`/`--sandbox` (`read-only`/`workspace-write`/`danger-full-access`), `--permission-mode` (`default`/`bypass_permissions`/`auto`), `--ephemeral`, `exec resume`, `login status` | TRAE CLI's own terms — use verbatim when discussing `traecli` (a fork of the OpenAI Codex CLI) | don't paraphrase them |
 
 Banned on sight: coined umbrella terms in user-facing surfaces (README headings, `skills.sh.json`
 titles); any reference to the author's local machine or config; model/version pins (`GPT-5.x` →
@@ -61,7 +64,8 @@ version a run was made against is what makes the claim checkable; and claims tha
 ("verified" without a run → hedge or cut). Every
 CLI flag, field, and command in the docs must match the installed implementer CLI (`claude` /
 `cline` / `codex` / `opencode` / `agy` / `grok` / `kimi` / `muse` / `qodercli` / `vibe` / `cursor-agent` / `pi` /
-`aider` / `copilot` / `oz` / `omp` / `zcode` / `cmd` / `mcode` / `codeneter`) and the skill's `relay.mjs`.
+`aider` / `copilot` / `oz` / `omp` / `zcode` / `cmd` / `mcode` / `devin` / `traecli` /
+`codeneter`) and the skill's `relay.mjs`.
 
 ## Conventions
 
@@ -103,7 +107,7 @@ CLI flag, field, and command in the docs must match the installed implementer CL
   streams its brief on stdin, uses the child process cwd, and quotes its one path value (`--workspace`). The other launches quote spaceable
   args, and all value flags are token-validated.
   The `claude` and `cursor-agent` launches serialize a pre-joined
-  command string through the shell on win32 for the same shim reason; `agy`, `kimi`, current
+  command string through the shell on win32 for the same shim reason; `agy`, `kimi`, `devin`, current
   `qodercli`, `vibe`, `aider`, `oz`, and `omp` installs use native binaries (pip puts a real `aider.exe` in
   Scripts, so that launch needs no `shell:true`). `muse` is a bash launcher that execs a native
   binary (upstream's launcher is Darwin/Linux only) and is still registered in the Windows contract

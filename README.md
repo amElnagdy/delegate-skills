@@ -79,7 +79,7 @@ Skip setup when you want one implementer or one-off dials. Pick the skill for a 
 | [`codeneter-delegate`](skills/codeneter-delegate/SKILL.md) | [CodeNeter](https://codeneter.com) (`codeneter`) | approvals off: edits run, commands and deletions refused; `--auto` opt-in; no sandbox [^codeneter] | — [^codeneter] | `--session <id>` |
 | [`codex-delegate`](skills/codex-delegate/SKILL.md) | [OpenAI Codex](https://github.com/openai/codex) (`codex`) | `--sandbox workspace-write` | `--read-only` | `--resume-last`, `--session <id>` |
 | [`commandcode-delegate`](skills/commandcode-delegate/SKILL.md) | [Command Code](https://commandcode.ai/docs/headless) (`cmd`; `cmdc` on Windows) | `--yolo` — the only headless write state; no sandbox [^commandcode] | `--read-only` (withheld tools + `plan`) | `--continue-last`, `--session <id>` |
-| [`cursor-delegate`](skills/cursor-delegate/SKILL.md) | [Cursor Agent](https://cursor.com/cli) (`cursor-agent`) | `--force`; `--no-force` withholds command approval | `--read-only` (plan mode) | `--resume-last`, `--session <id>` |
+| [`cursor-delegate`](skills/cursor-delegate/SKILL.md) | [Cursor Agent](https://cursor.com/cli) (`cursor-agent`) | `--force`; `--no-force` withholds command approval | `--read-only` (ask mode) | `--resume-last`, `--session <id>` |
 | [`grok-delegate`](skills/grok-delegate/SKILL.md) | Grok Build (`grok`) | workspace-scoped; `--full-access` opt-in | `--read-only` — best-effort [^grok] | `--resume-last`, `--session <id>` |
 | [`kimi-delegate`](skills/kimi-delegate/SKILL.md) | [Kimi Code](https://moonshotai.github.io/kimi-code/en/) (`kimi`) | `auto permission mode`, always | — [^none] | `--resume-last`, `--session <id>` |
 | [`mcode-delegate`](skills/mcode-delegate/SKILL.md) | [MiniMax Code](https://agent.minimax.io/docs/cli/quick-start) (`mcode`) | `--permission smart`; `full` opt-in; no sandbox [^mcode] | `--read-only` — advisory prompt + tripwire [^mcode] | `--session <id>` |
@@ -88,10 +88,12 @@ Skip setup when you want one implementer or one-off dials. Pick the skill for a 
 | [`pi-delegate`](skills/pi-delegate/SKILL.md) | [Pi](https://github.com/earendil-works/pi-mono) (`pi`) | full local tools — no sandbox, no permission modes [^none]; project trust opt-in | `--read-only` (`read,grep,find,ls`) | `--resume-last`, `--session <id>` |
 | [`omp-delegate`](skills/omp-delegate/SKILL.md) | [Oh My Pi](https://github.com/can1357/oh-my-pi) (`omp`) | `--yolo` (`tools.approvalMode: yolo`); project `.omp` extras off unless `--approve` | `--read-only` (`read,grep,glob`) | `--resume-last`, `--session <id>` |
 | [`qoder-delegate`](skills/qoder-delegate/SKILL.md) | [Qoder](https://docs.qoder.com/en/cli/quick-start) (`qodercli`) | `auto` permission mode; bypass opt-in | `--permission-mode plan` | `--resume-last`, `--resume <id>` |
-| [`vibe-delegate`](skills/vibe-delegate/SKILL.md) | [Mistral Vibe](https://github.com/mistralai/mistral-vibe) (`vibe`) | `accept-edits`; `--full-access` opt-in | `--plan-only` (`plan` agent) | `--resume-last`, `--session <id>` |
+| [`trae-delegate`](skills/trae-delegate/SKILL.md) | TRAE CLI 2.0 (`traecli`) — a fork of the OpenAI Codex CLI | `--sandbox workspace-write` | `--read-only` (`--sandbox read-only`) | `--resume-last`, `--session <id>` |
+| [`vibe-delegate`](skills/vibe-delegate/SKILL.md) | [Mistral Vibe](https://github.com/mistralai/mistral-vibe) (`vibe`) | `accept-edits`; `--full-access` opt-in | `--plan-only` (`ask` on Vibe 3.x; `plan` on older) | `--resume-last`, `--session <id>` |
 | [`copilot-delegate`](skills/copilot-delegate/SKILL.md) | [GitHub Copilot CLI](https://docs.github.com/copilot/how-tos/copilot-cli) (`copilot`) | `--allow-all-tools` opt-in; headless auto-deny otherwise | `--read-only` (`--mode plan`) | `--resume-last`, `--session <id>` |
 | [`warp-delegate`](skills/warp-delegate/SKILL.md) | [Warp Agent CLI](https://docs.warp.dev/cli/) (`oz`) | full local tools — no sandbox, no permission modes [^none] | — [^none] | `--conversation <id>` |
 | [`zcode-delegate`](skills/zcode-delegate/SKILL.md) | [Z.AI ZCode](https://zcode.z.ai) (`zcode`) [^zcode] | `--mode yolo` | `--read-only` (`plan` mode) | `--resume-last`, `--session <id>` |
+| [`devin-delegate`](skills/devin-delegate/SKILL.md) | [Devin](https://devin.ai) (`devin`) [^devin] | `--permission-mode smart`; `dangerous` opt-in; no sandbox by default [^devin] | `--read-only` (`normal` + tripwire) [^devin] | `--resume-last`, `--session <id>` |
 
 [^commandcode]: Command Code's headless mode has two states and nothing between them: a `-p` run
 withholds the write, edit, and shell tools, and `--yolo` (alias `--dangerously-skip-permissions`)
@@ -142,6 +144,17 @@ they block every write tool and exit 0 having changed nothing, and the relay rej
 than report that as success. ZCode offers `--disallowed-tools` but no `--allowed-tools`, so
 capability can be subtracted, never enumerated. Where `zcode login` fails with `OAuth response is
 not valid JSON`, the key comes from `ZCODE_API_KEY` / `ANTHROPIC_API_KEY` / `ZAI_API_KEY` instead.
+
+[^devin]: Devin's `--permission-mode` is `normal` (alias `auto`), `accept-edits`, `smart`, or
+`dangerous` (aliases `yolo`, `bypass`); the Research Preview `--sandbox` flag selects `autonomous`.
+In non-interactive `--print` mode a tool call that would prompt is rejected instead, so `normal` is
+an effective read-only posture at the tool boundary — but the user's own config `allow` rules
+(`Write(...)`, `Exec(...)`) still pre-approve, so the relay's `--read-only` pairs `normal` with a
+read-only instruction in the brief and a Git-visible `readOnlyViolation` tripwire. The default
+`smart` mode auto-approves workspace edits and clearly-safe shell commands while refusing installs,
+mutating `git`, `rm`, and `sudo`. There is no OS sandbox unless `--sandbox` is passed (Linux needs
+`bwrap`+`socat`). The relay pins `--process-model in-process` so its watchdog can fell the whole
+tree rather than orphan the agent in a background daemon.
 
 Each skill name links to its `SKILL.md`, which owns that implementer's prerequisites, flags, and
 caveats. Building one for another CLI? [Claim it first](../../issues?q=is%3Aissue+label%3Aimplementer),
@@ -408,6 +421,8 @@ Per skill — platform, CLI version, and what the run exercised:
   the same binary ran normally outside it. No Store `pwsh` is installed here, so the shell-launch
   form of that denial (`0xC0070005` on every command) rests on the report in issue #116. No Linux
   run is recorded.
+- `trae-delegate` — contract-tested; a live read-only dispatch succeeded end-to-end against
+  `traecli` 0.213.1.
 - `muse-delegate` — macOS, Muse Code 1.4.7: a fresh write dispatch against a throwaway repo
   created only the briefed file (`touchedFiles` reported exactly it, `status: "completed"`, exit 0,
   a `sessionId` captured); a `--session <id>` continuation in that same session appended the briefed
@@ -445,6 +460,22 @@ Per skill — platform, CLI version, and what the run exercised:
   verified too: an `--effort` the model does not offer (mcode exit 2, no `exec.completed`) and an
   unavailable `--model` (exit 4, `execStatus: failed`) both report `status: failed` with the cause.
   Windows `mcode.cmd` shim launch is contract-tested only.
+- `devin-delegate` — Linux (WSL2), `devin` 3000.14.30821 and 3000.15.14: **live edit run verified** on
+  both (re-run after the CLI auto-updated). A relay dispatch
+  against a throwaway git repository created the briefed file (`touchedFiles` reported it,
+  `status: "completed"`, exit 0, a `sessionId` parsed from the ATIF `--export`), with `HEAD`
+  untouched. A `--read-only` dispatch ordered to write a file was refused by `--permission-mode
+  normal` ("this session is read-only") and returned `readOnlyViolation: false` with no file created.
+  Contract-tested: argv exactness (`--print --process-model in-process --respect-workspace-trust
+  false`, `--prompt-file`, `--export`), permission-mode mapping, `--sandbox`/`--resume-last`/
+  `--session`/`--model` argv, the read-only prompt and both tripwire verdicts, auth and quota hints,
+  usage errors, bounded version preflight, missing binary, whole-process-tree timeout/abort cleanup,
+  the inherited `WINDSURF_API_KEY` strip at preflight and dispatch, the case-aliased out-dir endpoint
+  rejection (asserted on the Windows gate too), and the abort grace window capturing the
+  shutdown-flushed report and ATIF session id without truncating a pre-existing `final.txt` (the
+  late-only-report collision regression). Not run live: `--sandbox` (Research Preview; Linux needs `bwrap`+`socat`),
+  `--session`/`--resume-last` resume (contract-tested via the fake only), and native Windows (devin
+  is a native `.exe` there; contract-tested via the compiled fake).
 - `codeneter-delegate` — macOS, `codeneter` 0.18.1: **live edit run verified**. An approvals-off
   dispatch against a throwaway git repository fixed a planted off-by-one bug in the one named file:
   `touchedFiles` showed only that file, `HEAD` was untouched, and the CLI's refusal of `node test.js`
@@ -467,7 +498,7 @@ Per skill — platform, CLI version, and what the run exercised:
 
 Not yet verified: native Windows launches for a directly spawned `claude.exe` (the npm `claude.cmd`
 shim path has a run above), exact-head `cline`, `grok`, `kimi`, `muse`,
-`pi`, `qoder`, `vibe`, and `omp` (`codex`/`opencode`/`grok`/`commandcode`/`mcode`/`codeneter` have contract-tested `.cmd` shim handling;
+`pi`, `qoder`, `vibe`, `omp`, and `devin` (`codex`/`opencode`/`grok`/`commandcode`/`mcode`/`codeneter` have contract-tested `.cmd` shim handling;
 Cursor serializes a pre-joined, quoted command; Qoder and Vibe target their documented native executables).
 Claude's own shell sandbox is unsupported on native Windows regardless of launch mechanics, upstream
 Vibe officially targets UNIX, and Muse's upstream launcher is UNIX-only. A native Linux `cursor-agent` run is unverified. The full delegate →

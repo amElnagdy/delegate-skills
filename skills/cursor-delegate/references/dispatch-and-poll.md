@@ -29,7 +29,7 @@ node "<skill-dir>/scripts/relay.mjs" --brief brief.txt --cd /path/to/repo
 | `--cd <dir>` | Working root and child process cwd (default: current directory). |
 | `--lane <name>` | Fleet lane from `delegate-setup` config. Applies that lane's dials; fails if the lane's `implementer` is not this relay. Explicit dial flags win. Per-orchestrator global fleets: export `DELEGATE_ORCHESTRATOR=<identity>` with the dispatch — the relay passes its environment to the fleet resolver, never guessing the identity from the implementer key, and an invalid or unconfigured selector exits 2 before the implementer starts. See the delegate-setup fleet schema. |
 | `--model <name>` | Cursor model for this run (default: your Cursor default, usually `auto`). Names come from `cursor-agent models`. |
-| `--read-only` | Run in Cursor's plan mode: read-only analysis, no edits, no `--force`. |
+| `--read-only` | Run in Cursor's ask mode: read-only analysis, no edits, no `--force`. |
 | `--sandbox <mode>` | Override Cursor's sandbox for this dispatch: `enabled` or `disabled`. |
 | `--no-force` | Keep the run write-capable but withhold `--force`; commands requiring approval are refused. |
 | `--session <id>` | Resume a specific Cursor chat (`--resume <id>`); send only the delta brief. |
@@ -44,7 +44,7 @@ node "<skill-dir>/scripts/relay.mjs" --brief brief.txt --cd /path/to/repo
 
 A fresh run defaults to write-capable with `--force` (commands run without approval unless your
 Cursor config denies them). `--no-force` withholds automatic command approval while retaining file
-edits; `--read-only` switches to plan mode instead. The relay always passes `--trust` so a headless
+edits; `--read-only` switches to ask mode instead. The relay always passes `--trust` so a headless
 run never stalls on the workspace-trust prompt — point `--cd` only at repositories you trust.
 
 ## Artifacts and result fields
@@ -153,12 +153,12 @@ The argv is equivalent to:
 
 ```bash
 cursor-agent --print --output-format stream-json --trust \
-  [--force | --mode plan] [--sandbox enabled|disabled] [--model <name>] \
+  [--force | --mode ask] [--sandbox enabled|disabled] [--model <name>] \
   [--resume <id> | --continue] \
   [--add-dir <dir> ...]   # brief on stdin
 ```
 
-`--no-force` omits both `--force` and `--mode plan`; the run can edit files, but approval-gated
+`--no-force` omits both `--force` and `--mode ask`; the run can edit files, but approval-gated
 commands are refused.
 
 The brief rides stdin, so it is not visible in the host process list and has no OS argument-size

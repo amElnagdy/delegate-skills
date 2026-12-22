@@ -53,6 +53,10 @@
  *                           skills stay out; the login is kept. Skills in ~/.agents/skills are
  *                           still discovered (2.x has no switch for them).
  *                           2.x only; rejected on 1.x (use --pure there).
+ *   --keep-plugin <path>    With --isolated, copy this plugin file (absolute path to a .js
+ *                           or .ts file) into the isolated config root, e.g. the plugin
+ *                           that defines a custom provider the run's model needs. Repeatable;
+ *                           each file is copied alone, so it must not import sibling files.
  *   --timeout <dur>         Relay-side watchdog (default: off). Durations use h/m/s
  *                           strings like 30m or 2h. On expiry the opencode child is
  *                           killed and result.json gets status "timeout".
@@ -86,8 +90,8 @@
  */
 
 import {spawn, execSync, execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, renameSync, readFileSync, existsSync, appendFileSync } from "node:fs";
-import {join, resolve, basename, dirname } from "node:path";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, renameSync, readFileSync, existsSync, appendFileSync, copyFileSync, statSync, accessSync, constants as fsConstants } from "node:fs";
+import {join, resolve, basename, dirname, extname, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { constants, tmpdir } from "node:os";
 import { StringDecoder } from "node:string_decoder";
@@ -225,6 +229,7 @@ function parseArgs(argv) {
     session: null,
     pure: false,
     isolated: false,
+    keepPlugins: [],
     timeout: null,
     stallTimeout: null,
     outDir: null,
@@ -256,6 +261,7 @@ function parseArgs(argv) {
       case "--session": opts.session = next(); break;
       case "--pure": opts.pure = true; break;
       case "--isolated": opts.isolated = true; break;
+      case "--keep-plugin": opts.keepPlugins.push(next()); break;
       case "--timeout": opts.timeout = next(); flagged.add("timeout"); break;
       case "--stall-timeout": opts.stallTimeout = next(); break;
       case "--out-dir": opts.outDir = resolve(next()); break;
@@ -283,7 +289,26 @@ function parseArgs(argv) {
   if (opts.stallTimeout !== null && parseDuration(opts.stallTimeout) === null) {
     fail(`--stall-timeout "${opts.stallTimeout}" is invalid or too long; use a positive h/m/s duration no longer than about 24 days`);
   }
+  validateKeptPlugins(opts);
   return opts;
+}
+
+// A kept plugin lands in the isolated config root's plugins/ under its own name, so names must not collide, even
+// by case alone on a case-insensitive temp dir. OpenCode 2.x discovers only .js and .ts files there.
+function validateKeptPlugins(opts) {
+  if (opts.keepPlugins.length === 0) return;
+  if (!opts.isolated) fail("--keep-plugin needs --isolated; without it every user plugin already loads");
+  const names = new Set();
+  for (const file of opts.keepPlugins) {
+    if (!isAbsolute(file)) fail(`--keep-plugin needs an absolute path: ${file}`);
+    if (![".js", ".ts"].includes(extname(file))) fail(`--keep-plugin takes a .js or .ts plugin file (OpenCode loads no other): ${file}`);
+    let isFile = false;
+    try { isFile = statSync(file).isFile(); accessSync(file, fsConstants.R_OK); } catch { isFile = false; }
+    if (!isFile) fail(`--keep-plugin is not a readable regular file: ${file}`);
+    const name = basename(file).toLowerCase();
+    if (names.has(name)) fail(`--keep-plugin names two files called ${basename(file)}`);
+    names.add(name);
+  }
 }
 
 function parseDuration(duration) {
@@ -492,6 +517,7 @@ function makeResultWriter(opts, version, run) {
       resumed: resuming,
       resumeLast: opts.resumeLast,
       isolated: opts.isolated,
+      keptPlugins: opts.keepPlugins,
       opencodeVersion: version,
       stallTimeout: opts.stallTimeout,
       startedAt: run.startedAt,
@@ -561,6 +587,8 @@ function childEnv(opts) {
   }
   const configDir = mkdtempSync(join(tmpdir(), "opencode-isolated-"));
   process.once("exit", () => rmSync(configDir, { recursive: true, force: true }));
+  if (opts.keepPlugins.length > 0) mkdirSync(join(configDir, "plugins"));
+  for (const file of opts.keepPlugins) copyFileSync(file, join(configDir, "plugins", basename(file)));
   return {
     ...env,
     OPENCODE_CONFIG_DIR: configDir,
@@ -591,6 +619,12 @@ function dispatchToOpenCode(opts, brief, run, writeResult, version) {
   let sessionId = opts.session || null;
   let totalCost = 0;
   let sawCost = false;
+  // opencode 2.x emits no step_finish for a run's final step (#147), so that step's cost never
+  // reaches the stream. When a step started and never finished, the sum is partial: report the
+  // cost as unknown (null) rather than as an undercount.
+  let stepsStarted = 0;
+  let stepsFinished = 0;
+  const reportedCost = () => (sawCost && stepsFinished >= stepsStarted ? Number(totalCost.toFixed(6)) : null);
   const textParts = new Map(); // part.id -> latest text
   const textOrder = []; // part.ids in first-seen order
   const stderrTail = [];
@@ -611,6 +645,8 @@ function dispatchToOpenCode(opts, brief, run, writeResult, version) {
       if (!textParts.has(id)) textOrder.push(id);
       textParts.set(id, event.part.text ?? "");
     }
+    if (event.type === "step_start") stepsStarted += 1;
+    if (event.type === "step_finish") stepsFinished += 1;
     if (event.type === "step_finish" && event.part && typeof event.part.cost === "number") {
       totalCost += event.part.cost;
       sawCost = true;
@@ -697,7 +733,7 @@ function dispatchToOpenCode(opts, brief, run, writeResult, version) {
         sessionId,
         finalMessage: assembleFinal(),
         touchedFiles: gitTouchedFiles(opts.cd),
-        cost: sawCost ? Number(totalCost.toFixed(6)) : null,
+        cost: reportedCost(),
         stderrTail: stderrTail.slice(-20),
         error: `the relay was killed by ${sig}; opencode was terminated with it — inspect the working tree before re-dispatching`,
       };
@@ -735,7 +771,7 @@ function dispatchToOpenCode(opts, brief, run, writeResult, version) {
     if (settled) return;
     settled = true;
     clearWatchdog();
-    const result = writeResult({ status: "failed", exitCode: 1, signal: null, sessionId, finalMessage: assembleFinal(), touchedFiles: gitTouchedFiles(opts.cd), cost: sawCost ? totalCost : null, error: String(err && err.message ? err.message : err) });
+    const result = writeResult({ status: "failed", exitCode: 1, signal: null, sessionId, finalMessage: assembleFinal(), touchedFiles: gitTouchedFiles(opts.cd), cost: reportedCost(), error: String(err && err.message ? err.message : err) });
     printSummary(result, run.resultPath);
     process.exit(1);
   });
@@ -759,7 +795,7 @@ function dispatchToOpenCode(opts, brief, run, writeResult, version) {
       sessionId,
       finalMessage,
       touchedFiles: gitTouchedFiles(opts.cd),
-      cost: sawCost ? Number(totalCost.toFixed(6)) : null,
+      cost: reportedCost(),
       ...(succeeded ? {} : { stderrTail: stderrTail.slice(-20) }),
       ...(watchdogFired && !stallFired ? { error: `opencode did not finish within --timeout ${opts.timeout}; killed by the relay watchdog` } : {}),
       ...(stallFired ? { error: `opencode produced no output for --stall-timeout ${opts.stallTimeout}; killed by the relay stall watchdog — inspect the working tree, then resume the session with a delta brief` } : {}),
