@@ -31,6 +31,8 @@
  *   --effort <level>        Reasoning effort, passed to Codex as
  *                           `-c model_reasoning_effort=<level>` (default: Codex's
  *                           own configured default).
+ *   --service-tier <tier>   Codex service tier, passed as `-c service_tier=<tier>`
+ *                           (e.g. fast, ultrafast). Default: Codex config.
  *   --subagent-model <name> Default model for subagents Codex spawns during the run,
  *                           passed as `-c agents.default_subagent_model=<name>`.
  *   --subagent-effort <level>
@@ -182,6 +184,7 @@ function parseArgs(argv) {
     cd: process.cwd(),
     model: null,
     effort: null,
+    serviceTier: null,
     subagentModel: null,
     subagentEffort: null,
     webSearch: null,
@@ -217,6 +220,7 @@ function parseArgs(argv) {
       case "--lane": opts.lane = next(); break;
       case "--model": opts.model = next(); flagged.add("model"); break;
       case "--effort": opts.effort = next(); flagged.add("effort"); break;
+      case "--service-tier": opts.serviceTier = next(); flagged.add("serviceTier"); break;
       case "--subagent-model": opts.subagentModel = next(); break;
       case "--subagent-effort": opts.subagentEffort = next(); break;
       case "--web-search": opts.webSearch = next(); break;
@@ -252,6 +256,9 @@ function parseArgs(argv) {
   }
   if (opts.effort !== null && !BARE_TOKEN.test(opts.effort)) {
     fail(`invalid --effort "${opts.effort}" (expected a non-empty bare token)`);
+  }
+  if (opts.serviceTier !== null && !BARE_TOKEN.test(opts.serviceTier)) {
+    fail(`invalid --service-tier "${opts.serviceTier}" (expected a non-empty bare token)`);
   }
   if (opts.webSearch !== null && !BARE_TOKEN.test(opts.webSearch)) {
     fail(`invalid --web-search "${opts.webSearch}" (expected a non-empty bare token)`);
@@ -468,6 +475,7 @@ function buildArgv(opts, finalPath) {
   // project-doc overrides apply to fresh and resumed runs alike. Keep every `-c` after `resume`: once one
   // follows it, Codex drops any placed before it.
   if (opts.effort !== null) argv.push("-c", `model_reasoning_effort=${opts.effort}`);
+  if (opts.serviceTier !== null) argv.push("-c", `service_tier=${opts.serviceTier}`);
   if (opts.subagentModel !== null) argv.push("-c", `agents.default_subagent_model=${opts.subagentModel}`);
   if (opts.subagentEffort !== null) argv.push("-c", `agents.default_subagent_reasoning_effort=${opts.subagentEffort}`);
   if (opts.webSearch !== null) argv.push("-c", `web_search=${opts.webSearch}`);
@@ -533,6 +541,7 @@ function makeResultWriter(opts, version, run) {
       sandbox: !resuming || opts.sandboxConfigured ? opts.sandbox : "(Codex config on resume)",
       model: opts.model,
       effort: opts.effort,
+      serviceTier: opts.serviceTier,
       subagentModel: opts.subagentModel,
       subagentEffort: opts.subagentEffort,
       webSearch: opts.webSearch,
