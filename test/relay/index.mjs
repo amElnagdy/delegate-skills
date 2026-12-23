@@ -1,6 +1,8 @@
 import { runPackageShape } from "./package-shape.mjs";
 import { runSyntax } from "./syntax.mjs";
 import { runCodex } from "./codex.mjs";
+import { runCodexIsolation } from "./codex-isolation.mjs";
+import { runCodexOutDir } from "./codex-out-dir.mjs";
 import { runCline } from "./cline.mjs";
 import { runAgy } from "./agy.mjs";
 import { runCursor } from "./cursor.mjs";
@@ -33,6 +35,8 @@ export const runners = [
   ["package-shape", runPackageShape],
   ["syntax", runSyntax],
   ["codex", runCodex],
+  ["codex-isolation", runCodexIsolation],
+  ["codex-out-dir", runCodexOutDir],
   ["cline", runCline],
   ["agy", runAgy],
   ["cursor", runCursor],

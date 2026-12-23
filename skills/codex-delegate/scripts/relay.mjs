@@ -65,6 +65,18 @@
  *                           same-user secrets.
  *   --ignore-user-config    Do not load Codex user config. Authentication still uses CODEX_HOME;
  *                           useful for isolated reviews that must not start ambient MCP servers.
+ *   --isolated              --ignore-user-config plus Codex's `--disable apps`. The config's
+ *                           default model, custom providers and Windows sandbox backend are
+ *                           ignored with it. Codex accepts `--disable apps`; its effect on
+ *                           apps is unverified. Pass it again on every resume: Codex does
+ *                           not carry it over.
+ *   --no-isolated           Turn off isolation set by a fleet lane or an earlier --isolated
+ *                           (the last one wins). A separate --ignore-user-config still applies.
+ *   --windows-sandbox <backend>
+ *                           Codex's Windows sandbox backend: elevated | unelevated, passed as
+ *                           `-c windows.sandbox=<backend>` on Windows and ignored elsewhere.
+ *                           Name it with --isolated if commands are blocked, and pass it
+ *                           again on every resume.
  *   --no-project-doc        Do not load project AGENTS.md docs, passed as
  *                           `-c project_doc_max_bytes=0`. Codex's user-level instructions
  *                           in CODEX_HOME still load. Pass it again on every resume: Codex
@@ -78,6 +90,9 @@
  *                           flag of its own, so the watchdog is relay-only.
  *   --out-dir <dir>         Where to write run artifacts (default: a fresh dir under
  *                           the system temp dir, so the repo under review stays clean).
+ *                           The directory must be missing or empty; use a new one for every
+ *                           dispatch, resumes included. On Windows the path must not
+ *                           contain percent signs, exclamation marks, or double quotes.
  *   -h, --help              Show this help.
  *
  * Result: written to <out-dir>/result.json and summarized on stdout —
@@ -87,16 +102,17 @@
  *   holds the complete stderr stream; stderrTail is up to 20 nonblank lines from its final
  *   64 KiB, with a partial first line marked as truncated.
  *
- * Exit codes: a pre-run usage error (bad/missing args, empty brief) exits 2
- * before any run and writes no result file; a missing `codex` binary exits 127;
- * otherwise the exit code mirrors Codex's own (0 success, non-zero failure).
- * If the child dies on a signal, the exit code is 128 plus the signal number and
- * `result.json` records the signal.
- * Once the brief validates, `result.json` is written on every outcome —
- * completed, failed, timeout (the --timeout watchdog fired), aborted (the relay
- * itself was killed and forwarded the kill to codex), or codex_unavailable. An
- * orchestrator that polls for the file must therefore also treat a non-zero exit
- * with no file as a usage error.
+ * Exit codes: a pre-run usage error (bad/missing args, empty brief, a refused or
+ * unusable run directory) exits 2 before any run and writes no result file; a
+ * missing `codex` binary exits 127; otherwise the exit code mirrors Codex's own
+ * (0 success, non-zero failure). If the child dies on a signal, the exit code is
+ * 128 plus the signal number and `result.json` records the signal.
+ * Once the brief validates and the run directory is ready, `result.json` is
+ * written on every outcome — completed, failed, timeout (the --timeout watchdog
+ * fired), aborted (the relay itself was killed and forwarded the kill to codex),
+ * or codex_unavailable. An orchestrator that polls for the file must therefore
+ * also check the exit code: exit 2 with no file is a usage error, and a
+ * `result.json` already in a refused --out-dir belongs to an earlier run.
  *
  * Windows: a sandboxed run (read-only or workspace-write) gets a PATH with every
  * `WindowsApps` entry removed, for the preflight and the dispatch alike. The Microsoft
@@ -109,7 +125,7 @@
  */
 
 import {spawn, execSync, execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync, renameSync, readFileSync, existsSync, appendFileSync, openSync, fstatSync, readSync, closeSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync, renameSync, readFileSync, existsSync, appendFileSync, openSync, fstatSync, readSync, closeSync } from "node:fs";
 import {join, resolve, basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { constants, tmpdir } from "node:os";
@@ -120,6 +136,7 @@ const VERSION_PROBE_TIMEOUT_MS = 60_000;
 const MAX_TIMER_MS = 2_147_483_647;
 const MAX_STDERR_TAIL_BYTES = 64 * 1024;
 const SANDBOX_MODES = new Set(["read-only", "workspace-write", "danger-full-access"]);
+const WINDOWS_SANDBOXES = new Set(["elevated", "unelevated"]);
 const SAFE_SESSION = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 const SAFE_ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // Model reaches cmd.exe on win32 (shell:true for the codex.cmd shim) — same shell-safe
@@ -192,6 +209,8 @@ function parseArgs(argv) {
     session: null,
     cleanEnv: false,
     ignoreUserConfig: false,
+    isolated: false,
+    windowsSandbox: null,
     noProjectDoc: false,
     keepEnv: [],
     skipGitRepoCheck: false,
@@ -227,6 +246,15 @@ function parseArgs(argv) {
       case "--session": opts.session = next(); break;
       case "--clean-env": opts.cleanEnv = true; break;
       case "--ignore-user-config": opts.ignoreUserConfig = true; break;
+      case "--isolated": opts.isolated = true; flagged.add("isolated"); break;
+      case "--no-isolated": opts.isolated = false; flagged.add("isolated"); break;
+      case "--windows-sandbox":
+        opts.windowsSandbox = next();
+        // Checked per value: a later valid one must not hide an earlier one that swallowed a flag.
+        if (!WINDOWS_SANDBOXES.has(opts.windowsSandbox)) {
+          fail(`invalid --windows-sandbox "${opts.windowsSandbox}" (expected: ${[...WINDOWS_SANDBOXES].join(", ")})`);
+        }
+        break;
       case "--no-project-doc": opts.noProjectDoc = true; break;
       case "--keep-env": opts.keepEnv.push(next()); break;
       case "--skip-git-repo-check": opts.skipGitRepoCheck = true; break;
@@ -237,9 +265,12 @@ function parseArgs(argv) {
     }
   }
   applyFleetLane(opts, flagged);
+  if (opts.isolated) opts.ignoreUserConfig = true;
   if (!SANDBOX_MODES.has(opts.sandbox)) {
     fail(`invalid --sandbox "${opts.sandbox}" (expected: ${[...SANDBOX_MODES].join(", ")})`);
   }
+  // Validated everywhere, selected only on Windows: argv and result.json must agree on that.
+  if (process.platform !== "win32") opts.windowsSandbox = null;
   // Codex ignores the workspace-write network key under read-only and the run stays
   // offline without a word, so refuse the pair rather than record access that never happened.
   if (opts.networkAccess && opts.sandbox === "read-only") {
@@ -288,6 +319,10 @@ function parseArgs(argv) {
   // accept only the same shell-safe session token shape used by sibling relays.
   if (opts.session !== null && !SAFE_SESSION.test(opts.session)) {
     fail("--session must be a shell-safe thread id (letters, digits, . _ : -)");
+  }
+  // Codex can exit 0 with every command blocked, so say up front what isolation dropped.
+  if (process.platform === "win32" && opts.isolated && opts.windowsSandbox === null && opts.sandbox !== "danger-full-access") {
+    process.stderr.write("relay: --isolated ignores the Codex user config, including its Windows sandbox backend; pass --windows-sandbox <elevated|unelevated> if commands are blocked\n");
   }
   return opts;
 }
@@ -464,15 +499,17 @@ function buildArgv(opts, finalPath) {
     argv.push("-s", opts.sandbox);
   }
   if (opts.model) argv.push("-m", opts.model);
-  // `-c` is accepted by the resume subcommand, so the effort, subagent, web search, network and
-  // project-doc overrides apply to fresh and resumed runs alike. Keep every `-c` after `resume`: once one
-  // follows it, Codex drops any placed before it.
+  if (opts.isolated) argv.push("--disable", "apps");
+  // `-c` is accepted by the resume subcommand, so the effort, subagent, web search, network, project-doc
+  // and Windows sandbox overrides apply to fresh and resumed runs alike. Keep every `-c` after `resume`:
+  // once one follows it, Codex drops any placed before it.
   if (opts.effort !== null) argv.push("-c", `model_reasoning_effort=${opts.effort}`);
   if (opts.subagentModel !== null) argv.push("-c", `agents.default_subagent_model=${opts.subagentModel}`);
   if (opts.subagentEffort !== null) argv.push("-c", `agents.default_subagent_reasoning_effort=${opts.subagentEffort}`);
   if (opts.webSearch !== null) argv.push("-c", `web_search=${opts.webSearch}`);
   if (opts.networkAccess) argv.push("-c", "sandbox_workspace_write.network_access=true");
   if (opts.noProjectDoc) argv.push("-c", "project_doc_max_bytes=0");
+  if (opts.windowsSandbox !== null) argv.push("-c", `windows.sandbox=${opts.windowsSandbox}`);
   if (opts.skipGitRepoCheck) argv.push("--skip-git-repo-check");
   argv.push("-"); // read the prompt from stdin
   return argv;
@@ -487,11 +524,11 @@ function extractThreadId(event) {
   );
 }
 
-function recordEventLine(eventsPath, line) {
+function recordEventLine(eventsFd, line) {
   // Append one stdout line to the event log and pull a thread id from it when the
   // line is a JSON event. Non-JSON progress lines (and a newline-less final line)
   // are preserved in events.jsonl regardless; they just carry no thread id.
-  appendFileSync(eventsPath, `${line}\n`, "utf8");
+  appendFileSync(eventsFd, `${line}\n`, "utf8");
   try {
     return extractThreadId(JSON.parse(line));
   } catch {
@@ -499,12 +536,71 @@ function recordEventLine(eventsPath, line) {
   }
 }
 
+function orFail(action, describe) {
+  try {
+    return action();
+  } catch (error) {
+    return fail(describe(error));
+  }
+}
+
+function takeRunDir(path, explicit) {
+  const unusable = (error) => `cannot use the run directory ${path} (${error.code}); choose a new --out-dir`;
+  if (explicit) {
+    const entries = orFail(() => {
+      mkdirSync(path, { recursive: true });
+      return readdirSync(path);
+    }, unusable);
+    if (entries.length) {
+      fail(`--out-dir ${path} is not empty; the relay writes only into a missing or empty directory. Choose a new directory; any result.json there belongs to an earlier run.`);
+    }
+    return path;
+  }
+  return orFail(() => {
+    mkdirSync(dirname(path), { recursive: true });
+    try {
+      mkdirSync(path);
+      return path;
+    } catch (error) {
+      // Another run took this name in the same millisecond.
+      if (error.code !== "EEXIST") throw error;
+      return mkdtempSync(`${path}-`);
+    }
+  }, unusable);
+}
+
+// The exclusive create decides between two relays on one directory; the listing after it catches
+// a file that appeared since the directory was found empty. A refusal removes nothing: by then
+// the relay cannot prove that what it would delete is still its own.
+function claimRunDir(outDir, briefPath, brief) {
+  orFail(() => writeFileSync(briefPath, brief, { encoding: "utf8", flag: "wx" }), (error) =>
+    error.code === "EEXIST"
+      ? `--out-dir ${outDir} was claimed by another relay run; nothing was written. Choose a new directory.`
+      : `could not write brief.txt in ${outDir} (${error.code}); an empty or partial brief.txt may remain and is left in place. Choose a new directory.`);
+  const names = orFail(() => readdirSync(outDir), (error) =>
+    `could not re-check --out-dir ${outDir} (${error.code}); this run's brief.txt is left in place and nothing else was written. Choose a new directory.`);
+  if (names.length !== 1 || names[0] !== "brief.txt") {
+    const others = names.filter((name) => name !== "brief.txt").join(", ") || "no brief.txt";
+    fail(`--out-dir ${outDir} changed while it was being claimed (found: ${others}); this run's brief.txt is left in place and nothing else was written. Choose a new directory.`);
+  }
+}
+
+function openLog(outDir, path, created) {
+  return orFail(() => openSync(path, "ax"), (error) =>
+    `could not create ${basename(path)} in ${outDir} (${error.code}); files this invocation already created (${created}) are left in place. Choose a new directory.`);
+}
+
 function prepareRunDir(opts, brief) {
   const startedAt = new Date().toISOString();
   // Default the run dir to system temp so the repo under review stays pristine —
   // the touched-files report must show only Codex's edits, not relay's artifacts.
-  const outDir = opts.outDir || join(tmpdir(), "delegate-relay", `${basename(opts.cd) || "repo"}-${timestamp()}`);
-  mkdirSync(outDir, { recursive: true });
+  const path = opts.outDir || join(tmpdir(), "delegate-relay", `${basename(opts.cd) || "repo"}-${timestamp()}`);
+  // cmd.exe can expand variables inside the quoted -o path passed to the npm shim.
+  if (process.platform === "win32" && /[%!"]/.test(path)) {
+    const rule = "choose an --out-dir without percent signs, exclamation marks, or double quotes on Windows";
+    fail(opts.outDir ? rule : `${rule}; the default run directory under the system temp dir contains one; pass --out-dir`);
+  }
+  const outDir = takeRunDir(path, Boolean(opts.outDir));
   const run = {
     startedAt,
     eventsPath: join(outDir, "events.jsonl"),
@@ -513,9 +609,11 @@ function prepareRunDir(opts, brief) {
     stderrPath: join(outDir, "stderr.txt"),
     resultPath: join(outDir, "result.json"),
   };
-  writeFileSync(run.briefPath, brief, "utf8");
-  writeFileSync(run.eventsPath, "", "utf8");
-  writeFileSync(run.stderrPath, "", "utf8");
+  claimRunDir(outDir, run.briefPath, brief);
+  // Log writes go through these descriptors, so they reach the files created here even if a
+  // path is replaced during the run.
+  run.eventsFd = openLog(outDir, run.eventsPath, "brief.txt");
+  run.stderrFd = openLog(outDir, run.stderrPath, "brief.txt, events.jsonl");
   return run;
 }
 
@@ -541,6 +639,8 @@ function makeResultWriter(opts, version, run) {
       session: opts.session,
       cleanEnv: opts.cleanEnv,
       ignoreUserConfig: opts.ignoreUserConfig,
+      isolated: opts.isolated,
+      windowsSandbox: opts.windowsSandbox,
       noProjectDoc: opts.noProjectDoc,
       keepEnv: opts.keepEnv,
       codexVersion: version,
@@ -604,7 +704,7 @@ function stderrTail(stderrPath) {
 function reportVersionFailure(opts, writeResult, run, error, probeTimeoutMs) {
   const timedOut = error?.code === "ETIMEDOUT";
   const stderr = String(error?.stderr || "").trim();
-  if (stderr) writeFileSync(run.stderrPath, `${stderr}\n`, "utf8");
+  if (stderr) appendFileSync(run.stderrFd, `${stderr}\n`, "utf8");
   const message = timedOut
     ? `codex --version preflight timed out after ${probeTimeoutMs}ms; Codex was not dispatched`
     : `codex --version preflight failed${Number.isInteger(error?.status) ? ` with exit ${error.status}` : ""}; Codex was not dispatched`;
@@ -634,8 +734,10 @@ function dispatchToCodex(opts, brief, run, writeResult, env) {
   const argv = buildArgv(opts, run.finalPath);
   // shell:true on Windows so the codex.cmd shim resolves (see codexVersion). Safe:
   // the brief is fed via child.stdin below — never argv — and argv holds only
-  // sandbox enums, model names (including subagents), pattern-checked efforts
-  // and web search modes, the fixed network and project-doc overrides, and file paths.
+  // sandbox enums, allowlisted Windows sandbox backends, a pattern-checked session id, model
+  // names (including subagents), pattern-checked efforts and web search modes, fixed flags and
+  // overrides (isolation, network, project-doc), and the quoted -o path, which prepareRunDir
+  // refuses on Windows when it holds a character cmd.exe acts on inside quotes.
   // detached on POSIX: the child leads a new process group so killChild can fell the whole tree
   const child = spawnShellLaunch("codex", argv, { cwd: opts.cd, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32", env }, process.platform === "win32");
 
@@ -653,14 +755,14 @@ function dispatchToCodex(opts, brief, run, writeResult, env) {
       const line = stdoutBuf.slice(0, nl);
       stdoutBuf = stdoutBuf.slice(nl + 1);
       if (!line.trim()) continue;
-      const tid = recordEventLine(run.eventsPath, line);
+      const tid = recordEventLine(run.eventsFd, line);
       if (tid) threadId = tid;
     }
   });
 
   child.stderr.on("data", (chunk) => {
     process.stderr.write(chunk); // surface Codex progress live for the orchestrator
-    appendFileSync(run.stderrPath, chunk);
+    appendFileSync(run.stderrFd, chunk);
   });
 
   let settled = false;
@@ -755,7 +857,7 @@ function dispatchToCodex(opts, brief, run, writeResult, env) {
     // parent is down, sweep the group (no-op where taskkill already felled the tree)
     if (watchdogFired) killChild(child, "SIGKILL");
     if (stdoutBuf.trim()) {
-      const tid = recordEventLine(run.eventsPath, stdoutBuf);
+      const tid = recordEventLine(run.eventsFd, stdoutBuf);
       if (tid) threadId = tid;
     }
     const finalMessage = existsSync(run.finalPath) ? readFileSync(run.finalPath, "utf8").trim() : "";
@@ -789,8 +891,9 @@ function main() {
   const brief = readBrief(opts);
   if (!brief.trim()) fail("empty brief (pass --brief <file> or pipe the brief on stdin)");
 
-  // Prepare the run dir before probing, so a preflight that times out or fails still has
-  // somewhere to publish result.json rather than exiting silently.
+  // Prepare the run dir before probing, so a refused directory starts no codex process and a
+  // preflight that times out or fails still has somewhere to publish result.json rather than
+  // exiting silently.
   const run = prepareRunDir(opts, brief);
   const probeTimeoutMs = versionProbeTimeout(opts);
   const env = codexEnv(opts);
