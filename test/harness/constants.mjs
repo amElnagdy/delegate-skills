@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-export const SKILLS = ["claude", "cline", "codex", "opencode", "agy", "grok", "kimi", "muse", "qoder", "vibe", "cursor", "pi", "omp", "aider", "copilot", "warp", "zcode", "commandcode", "mcode", "devin", "trae"];
+export const SKILLS = ["claude", "cline", "codex", "opencode", "agy", "grok", "kimi", "muse", "qoder", "vibe", "cursor", "pi", "omp", "aider", "copilot", "warp", "zcode", "commandcode", "mcode", "devin", "trae", "codeneter"];
 
 export const EXTRA_ARGS = {
   claude: [],
@@ -24,6 +24,7 @@ export const EXTRA_ARGS = {
   mcode: [],
   devin: [],
   trae: [],
+  codeneter: [],
 };
 
 export const WIN = process.platform === "win32";

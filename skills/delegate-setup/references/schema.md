@@ -112,6 +112,7 @@ later-edited project config fails closed until it is reviewed and written again 
 | `codex` | codex-delegate | `codex` | model, effort, sandbox, timeout, readOnly |
 | `commandcode` | commandcode-delegate | `cmd` | model, effort, timeout, readOnly |
 | `mcode` | mcode-delegate | `mcode` | model, effort, timeout, readOnly |
+| `codeneter` | codeneter-delegate | `codeneter` | model, effort, timeout |
 | `opencode` | opencode-delegate | `opencode` | model, **variant**, timeout, readOnly |
 | `agy` | agy-delegate | `agy` | model, effort, timeout, readOnly |
 | `grok` | grok-delegate | `grok` | model, effort, sandbox, timeout, readOnly |
@@ -144,6 +145,7 @@ OpenCode uses `variant` for reasoning intensity, not `effort`. Do not write `eff
 Muse `effort` is `--reasoning-effort` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`). Muse `--provider echo|meta` is relay-only — do not write `provider` on a `muse` lane.
 MiniMax Code (`mcode`) `model` is `provider/model` or `provider/model#variant`; its `effort` levels are model-specific and `mcode` checks them at dispatch. An `mcode` lane `readOnly: true` is advisory — a prompt plus the Git-visible tripwire — because `mcode exec` has no read-only setting.
 Devin (`devin`) carries `--permission-mode` as the `permissionMode` dial (`normal`/`auto`, `accept-edits`, `smart`, `dangerous`/`yolo`/`bypass`). A `devin` lane `readOnly: true` maps to `--permission-mode normal` plus the Git-visible tripwire; don't combine it with a write-capable `permissionMode`. Devin's `--sandbox` (autonomous) is a per-dispatch flag, not a lane dial.
+CodeNeter (`codeneter`) `model` is a Model ID from `codeneter models` (`provider/model`); `effort` must be one that list shows for that model, and the relay sends it as `<id>?effort=<level>`, so setup and the relay both refuse an `effort` lane without `model`. CodeNeter has no `readOnly` dial: `codeneter run` edits files in every mode.
 Oh My Pi (`omp`) uses the lane `effort` dial for omp's `--thinking` (`off`, `auto`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Do not write `thinking` as a lane field.
 OpenCode lanes **require** `model` in `provider/model` form, with a non-empty provider before the first
 `/` and at least one non-`/` character after it. Cline accepts `provider` and `model` as separate
