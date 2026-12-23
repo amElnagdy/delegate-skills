@@ -84,6 +84,11 @@ platforms the normal relay profile auto-approves commands that stay inside Claud
 requests failure when that sandbox is unavailable. A gate that needs network access, host services,
 or writes outside the working tree may fail under that profile; state the need in the brief and decide
 whether a different isolated environment is appropriate instead of silently weakening the boundary.
+For a gate the sandbox cannot run (Gradle needs writes to `~/.gradle` and loopback sockets), do not
+open the sandbox: pass the command to the relay with `--gate "<command>"` and tell the implementer in
+the brief not to run it. The relay runs it on the host after a completed run and records the outcome
+in `result.json.gate` (see [dispatch-and-poll.md](dispatch-and-poll.md)). The command comes from your
+argv, never from the brief; it executes the implementer's unreviewed edits, as your own gate run would.
 Merged local or managed settings can affect the effective sandbox. Native Windows pre-approves
 PowerShell without that sandbox; see [dispatch-and-poll.md](dispatch-and-poll.md).
 

@@ -59,6 +59,16 @@
  *   --out-dir <dir>                   Artifact directory (default: system temp).
  *   --timeout <dur>                   Relay watchdog; off by default. Use h/m/s,
  *                                     such as 30m, 90s, or 1h30m.
+ *   --gate <command>                  Repeatable. After a completed write run the relay runs
+ *                                     each command itself (sh -c, on the host, in the
+ *                                     orchestrator's environment, stopping at the first
+ *                                     failure) and records result.json `gate`
+ *                                     {source: "relay", status: pass|fail|timeout|skipped|
+ *                                     aborted}. A failed gate exits 4 with status
+ *                                     "completed"; a relay signal stops the gate. Use it
+ *                                     for gates the shell sandbox cannot run (Gradle).
+ *                                     Not supported on native Windows.
+ *   --gate-timeout <dur>              Per-command gate limit (default 30m).
  *   --model <name>                    Claude model alias or full name.
  *   --effort <level>                  low | medium | high | xhigh | max | ultracode
  *   --max-turns <n>                   Positive agentic-turn limit.
@@ -87,7 +97,8 @@
  *
  * Exit codes: usage errors exit 2 before result.json; a missing `claude` exits
  * 127 with status "claude_unavailable"; otherwise the exit mirrors Claude, with
- * a forced non-zero code for timeout or a terminal error result. Once the brief
+ * a forced non-zero code for timeout or a terminal error result, and 4 when a
+ * --gate fails after a completed run. Once the brief
  * and artifact directory validate, result.json is written for completed,
  * failed, timeout, aborted, and claude_unavailable outcomes.
  *
@@ -129,6 +140,9 @@ const SCHEMA = "delegate-relay.result.v1";
 const MAX_BRIEF_BYTES = 10_000_000;
 const MAX_TIMER_MS = 2_147_483_647;
 const EFFORT_LEVELS = new Set(["low", "medium", "high", "xhigh", "max", "ultracode"]);
+const GATE_DEFAULT_TIMEOUT = "30m";
+const GATE_FAILED_EXIT = 4;
+const GATE_TAIL_LINES = 60;
 const SAFE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:@\/\[\]-]*$/;
 const SAFE_SESSION = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 
@@ -267,6 +281,8 @@ function parseArgs(argv) {
     cd: process.cwd(),
     outDir: null,
     timeout: null,
+    gates: [],
+    gateTimeout: GATE_DEFAULT_TIMEOUT,
     model: null,
     effort: null,
     maxTurns: null,
@@ -298,6 +314,8 @@ function parseArgs(argv) {
       case "--lane": opts.lane = next(); break;
       case "--out-dir": opts.outDir = resolve(next()); break;
       case "--timeout": opts.timeout = next(); flagged.add("timeout"); break;
+      case "--gate": opts.gates.push(next()); break;
+      case "--gate-timeout": opts.gateTimeout = next(); break;
       case "--model": opts.model = next(); flagged.add("model"); break;
       case "--effort": opts.effort = next(); flagged.add("effort"); break;
       case "--max-turns": opts.maxTurns = next(); break;
@@ -322,6 +340,10 @@ function parseArgs(argv) {
   if (opts.readOnly && opts.dangerouslySkipPermissions) {
     fail("--read-only and --dangerously-skip-permissions are mutually exclusive");
   }
+  if (opts.gates.some((command) => !command.trim())) fail("--gate is empty (an unset variable?); give the gate command");
+  if (opts.gates.length && opts.readOnly) fail("--gate runs project code after a write run; it cannot be used with --read-only");
+  if (opts.gates.length && process.platform === "win32") fail("--gate is not supported on native Windows; run the gate from the orchestrator");
+  if (parseDuration(opts.gateTimeout) === null) fail(`--gate-timeout "${opts.gateTimeout}" is invalid; use a positive h/m/s duration`);
   if (opts.timeout !== null && parseDuration(opts.timeout) === null) {
     fail(`--timeout "${opts.timeout}" is invalid or too long; use a positive h/m/s duration no longer than about 24 days`);
   }
@@ -507,6 +529,93 @@ function toolSurface(opts) {
   if (opts.readOnly) return "Read,Glob,Grep";
   return `Read,Glob,Grep,Edit,Write,${shellTool()}`;
 }
+
+// --- Gates the relay runs itself ------------------------------------------------------------
+// The implementer's shell sandbox cannot run every project gate: Gradle needs writes to
+// ~/.gradle and loopback sockets (file-lock contention, its daemon), both denied. Opening
+// them would expose adb, local databases and IDE ports to the implementer's shell. So after a
+// completed write run the relay runs the orchestrator's `--gate` commands itself, on the host
+// in the orchestrator's environment, and records the outcome. The commands come from the
+// orchestrator's argv, never from the brief or the implementer; they run the implementer's
+// unreviewed edits, as the orchestrator's own gate run would. Output goes to a file, so a
+// daemon that outlives the command cannot hold a pipe open; a command that outlives
+// --gate-timeout has its process group killed.
+
+// The running gate, so a signal to the relay can stop it (the run itself is already settled).
+const activeGate = { pid: null, abortedBy: null };
+
+function killGateGroup(signal) {
+  try { process.kill(-activeGate.pid, signal); } catch { /* the group already exited */ }
+}
+
+/** Stop a running gate on a relay signal; false when no gate is running. */
+function abortActiveGate(signalName) {
+  if (activeGate.pid === null) return false;
+  activeGate.abortedBy = signalName;
+  killGateGroup("SIGTERM");
+  setTimeout(() => killGateGroup("SIGKILL"), 5000).unref();
+  return true;
+}
+
+function tailLines(path, count) {
+  try {
+    const lines = readFileSync(path, "utf8").split(/\r?\n/);
+    while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+    return lines.slice(-count);
+  } catch {
+    return [];
+  }
+}
+
+function runGateCommand(command, cwd, logPath, timeoutMs) {
+  return new Promise((resolveGate) => {
+    appendFileSync(logPath, `$ ${command}\n`);
+    const fd = openSync(logPath, "a");
+    const started = Date.now();
+    let timedOut = false;
+    let child;
+    try {
+      child = spawn("/bin/sh", ["-c", command], { cwd, env: process.env, stdio: ["ignore", fd, fd], detached: true });
+    } catch (error) {
+      closeSync(fd);
+      resolveGate({ command, exitCode: null, signal: null, timedOut, durationMs: 0, error: error.message });
+      return;
+    }
+    closeSync(fd);
+    activeGate.pid = child.pid;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killGateGroup("SIGTERM");
+      setTimeout(() => killGateGroup("SIGKILL"), 5000).unref();
+    }, timeoutMs);
+    const finish = (fields) => {
+      clearTimeout(timer);
+      activeGate.pid = null;
+      resolveGate({ command, timedOut, durationMs: Date.now() - started, ...fields });
+    };
+    child.on("error", (error) => finish({ exitCode: null, signal: null, error: error.message }));
+    child.on("exit", (code, signal) => finish({ exitCode: code, signal: signal ?? null }));
+  });
+}
+
+/** Run each --gate in order, stopping at the first failure. Returns result.json's `gate`. */
+async function runGates(opts, run) {
+  const logPath = join(run.outDir, "gate.txt");
+  writeFileSync(logPath, "", "utf8");
+  const timeoutMs = parseDuration(opts.gateTimeout);
+  const commands = [];
+  let status = "pass";
+  for (const command of opts.gates) {
+    process.stderr.write(`relay: gate: ${command}\n`);
+    const outcome = await runGateCommand(command, opts.cd, logPath, timeoutMs);
+    commands.push(outcome);
+    if (activeGate.abortedBy) { status = "aborted"; break; }
+    if (outcome.timedOut) { status = "timeout"; break; }
+    if (outcome.exitCode !== 0) { status = "fail"; break; }
+  }
+  return { source: "relay", status, timeout: opts.gateTimeout, commands, outputTail: tailLines(logPath, GATE_TAIL_LINES), logPath };
+}
+// --- end gates -------------------------------------------------------------------------------
 
 function profileSettings(opts) {
   const shell = shellTool();
@@ -1088,7 +1197,10 @@ function dispatch(opts, brief, launcher, env, run, state, writeResult) {
 
   for (const signalName of ["SIGTERM", "SIGINT", "SIGHUP"]) {
     process.on(signalName, () => {
-      if (settled) return;
+      if (settled) {
+        abortActiveGate(signalName); // a running gate stops; the close handler records it
+        return;
+      }
       settled = true;
       clearWatchdog();
       child.once("exit", () => {
@@ -1153,7 +1265,7 @@ function dispatch(opts, brief, launcher, env, run, state, writeResult) {
     process.exit(result.exitCode);
   });
 
-  child.on("close", (code, signalName) => {
+  child.on("close", async (code, signalName) => {
     if (settled) return;
     settled = true;
     clearWatchdog();
@@ -1178,10 +1290,21 @@ function dispatch(opts, brief, launcher, env, run, state, writeResult) {
     } else if (state.resultIsError) {
       error = `claude returned an error result${state.resultSubtype ? ` (${state.resultSubtype})` : ""}`;
     }
+    let gate;
+    if (opts.gates.length) {
+      gate = succeeded
+        ? await runGates(opts, run)
+        : { source: "relay", status: "skipped", reason: `the run ended as "${status}"`, commands: [] };
+    }
+    const gateFailed = succeeded && gate && gate.status !== "pass";
+    const gateAborted = gate?.status === "aborted";
     const result = writeResult({
-      status,
-      exitCode,
+      status: gateAborted ? "aborted" : status,
+      exitCode: gateAborted
+        ? 128 + (osConstants.signals[activeGate.abortedBy] || 15)
+        : gateFailed ? GATE_FAILED_EXIT : exitCode,
       signal: signalName ?? null,
+      ...(gate ? { gate } : {}),
       finalMessage: state.finalMessage,
       touchedFiles: gitTouchedFiles(opts.cd),
       ...(succeeded ? {} : { stderrTail: stderrTail(run.stderrPath) }),
@@ -1204,6 +1327,12 @@ function printSummary(result, resultPath) {
     `relay: ${result.status} (exit ${result.exitCode}${result.signal ? `, killed by ${result.signal}` : ""})  ·  claude ${result.claudeVersion ?? "?"}`,
   );
   lines.push(`permission mode: ${result.permissionMode}  ·  shell sandbox: ${result.shellSandbox}`);
+  if (result.gate) {
+    const failed = (result.gate.commands || []).find((c) => c.exitCode !== 0);
+    lines.push(
+      `gate (${result.gate.source}): ${result.gate.status}${failed ? `  ·  ${failed.command} (exit ${failed.exitCode ?? failed.signal ?? "?"})` : ""}${result.gate.logPath ? `  ·  ${result.gate.logPath}` : ""}`,
+    );
+  }
   if (result.dangerouslySkipPermissions) {
     lines.push("warning: bypassPermissions was explicitly enabled; direct file tools can reach beyond normal permission boundaries.");
   }

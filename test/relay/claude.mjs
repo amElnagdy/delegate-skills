@@ -259,4 +259,35 @@ for (const scenario of [
   }
   if (exitCode !== 0) console.error(`claude chunked relay stderr:\n${stderr}`);
 }
+
+  // ---- --gate: the relay runs project gates itself after a completed write run ----
+  if (!h.WIN) {
+    const runGate = (name, flags) => {
+      const gateOut = join(h.scratch, `out gate ${name} claude`);
+      const gateRun = spawnSync(process.execPath,
+        [h.relayPath("claude"), "--brief", h.briefPath, "--cd", h.freshRepo(`work gate ${name} claude`), "--out-dir", gateOut, ...flags],
+        { env: { ...h.baseEnv, SMOKE_MODE: "claude-success" }, encoding: "utf8" });
+      return { run: gateRun, out: gateOut, result: existsSync(join(gateOut, "result.json")) ? h.result(gateOut) : null };
+    };
+    const pass = runGate("pass", ["--gate", "echo gate-one", "--gate", "echo gate-two"]);
+    h.check("claude gate: passing gates leave the run completed with exit 0",
+      pass.run.status === 0 && pass.result?.status === "completed" && pass.result.gate?.status === "pass"
+        && pass.result.gate.source === "relay" && pass.result.gate.commands.length === 2);
+    h.check("claude gate: output is logged to gate.txt and tailed in result.json",
+      readFileSync(join(pass.out, "gate.txt"), "utf8").includes("gate-two")
+        && pass.result?.gate?.outputTail.includes("gate-two"));
+    const fail = runGate("fail", ["--gate", "echo before; exit 3", "--gate", "echo never-runs"]);
+    h.check("claude gate: a failing gate exits 4, stops at the first failure and keeps status completed",
+      fail.run.status === 4 && fail.result?.status === "completed" && fail.result.gate?.status === "fail"
+        && fail.result.gate.commands.length === 1 && fail.result.gate.commands[0].exitCode === 3);
+    const slow = runGate("timeout", ["--gate", "sleep 30", "--gate-timeout", "1s"]);
+    h.check("claude gate: a gate over --gate-timeout is killed and reported as timeout",
+      slow.run.status === 4 && slow.result?.gate?.status === "timeout" && slow.result.gate.commands[0].timedOut === true);
+    const empty = spawnSync(process.execPath, [h.relayPath("claude"), "--brief", h.briefPath, "--gate", "  "],
+      { env: h.baseEnv, encoding: "utf8" });
+    h.check("claude gate: an empty --gate is rejected before any run", empty.status === 2 && /--gate/.test(empty.stderr));
+    const readOnly = spawnSync(process.execPath, [h.relayPath("claude"), "--brief", h.briefPath, "--read-only", "--gate", "true"],
+      { env: h.baseEnv, encoding: "utf8" });
+    h.check("claude gate: --gate with --read-only is rejected", readOnly.status === 2 && /--read-only/.test(readOnly.stderr));
+  }
 }
