@@ -142,6 +142,7 @@ sandbox's write limits, so reach for it before `--sandbox danger-full-access`, w
 - `stderrPath` — the complete stderr stream in `stderr.txt`, including diagnostics omitted from the summary
 - `workdir`, `sandbox`, `model`, `effort`, `webSearch`, `networkAccess`, `resumeLast`, `session`, `cleanEnv`, `keepEnv`, `noProjectDoc`, `startedAt`, `finishedAt` — `sandbox` is the applied mode, or a note that Codex used its active config on an unqualified resume; `session` is the explicit session id, or `null` for fresh and `--resume-last` runs; `keepEnv` records names only, never values; `noProjectDoc` is `true` when the relay passed `-c project_doc_max_bytes=0`; `webSearch` is the mode the relay passed, or `null` when Codex used its configured mode (which may still search); `subagentModel` and `subagentEffort` are the values the relay passed, or `null` when subagents used Codex's own defaults
 - `stderrTail` — up to 20 nonblank lines from the final 64 KiB of stderr; a partial first line is marked as truncated. Present on every run that did not complete (`failed`, `timeout`, `aborted`), absent on `completed`, `codex_unavailable`, and launch failures. Read `stderrPath` for the complete diagnostics.
+- `error`, `limitReached` — on a `failed` run, the last `error` event or failed turn Codex put in its JSON event stream (a usage-limit or rate-limit refusal appears nowhere else, so stderr and the final message stay empty). `limitReached: true` means the message matched a usage, rate, or quota limit: retry after the reset or use another implementer; it is not a verdict on the brief or the repo.
 - `error` — present on a launch failure, and on `timeout` and `aborted` runs
 
 The helper also prints a summary to stdout and exits with Codex's exit code, so a wrapping script can
@@ -171,7 +172,7 @@ process has exited and `result.json` is written — not when a status line says 
   `codex --version` probe exited non-zero or hung past its cap (60s, or `--timeout` when shorter), so
   codex was never dispatched; only the relay's own artifacts may already exist under `--out-dir`.
   Check the install by running `codex --version` yourself.
-- **`status: failed`:** read `result.json`'s `stderrTail`, the full `stderrPath` log, and the tail of `eventsPath` for the cause.
+- **`status: failed`:** read `result.json`'s `error` (and `limitReached`), `stderrTail`, the full `stderrPath` log, and the tail of `eventsPath` for the cause.
   Common causes: an auth lapse, an invalid `--model`, an unsupported `--effort` or `--web-search`
   mode (Codex fails at startup and names the modes it accepts), or a sandbox that
   blocked something the task needed (a network call needs `--network-access`). Fix the cause and re-dispatch; don't paper over it by doing the

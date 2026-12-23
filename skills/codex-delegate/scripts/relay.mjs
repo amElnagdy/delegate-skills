@@ -83,7 +83,8 @@
  * Result: written to <out-dir>/result.json and summarized on stdout —
  *   status, exitCode, signal, codexVersion, threadId (for a later resume), finalMessage
  *   (Codex's own report), touchedFiles (git porcelain, null if git can't report), stderrTail on a
- *   run that did not succeed, and the paths to events.jsonl, final.txt and stderr.txt. stderr.txt
+ *   run that did not succeed, error + limitReached when Codex reported a failure in its event
+ *   stream (a usage or rate limit arrives only there), and the paths to events.jsonl, final.txt and stderr.txt. stderr.txt
  *   holds the complete stderr stream; stderrTail is up to 20 nonblank lines from its final
  *   64 KiB, with a partial first line marked as truncated.
  *
@@ -487,13 +488,32 @@ function extractThreadId(event) {
   );
 }
 
+// The last error Codex reported in its JSON event stream (an `error` event or a failed
+// turn). A usage-limit or rate-limit refusal arrives only there; without it the result
+// says "failed" with no reason and an empty report.
+let lastEventError = null;
+
+function extractEventError(event) {
+  if (!event || typeof event !== "object") return null;
+  if (event.type === "error" && typeof event.message === "string") return event.message;
+  if (event.type === "turn.failed") return event.error?.message ?? (typeof event.error === "string" ? event.error : null);
+  return null;
+}
+
+// Provider refusals that a retry after the reset (or another implementer) resolves, as
+// opposed to a defect in the brief or the repository.
+const LIMIT_PATTERN = /usage limit|rate limit|quota|too many requests|\b429\b|try again (at|in)/i;
+
 function recordEventLine(eventsPath, line) {
   // Append one stdout line to the event log and pull a thread id from it when the
   // line is a JSON event. Non-JSON progress lines (and a newline-less final line)
   // are preserved in events.jsonl regardless; they just carry no thread id.
   appendFileSync(eventsPath, `${line}\n`, "utf8");
   try {
-    return extractThreadId(JSON.parse(line));
+    const event = JSON.parse(line);
+    const message = extractEventError(event);
+    if (message) lastEventError = message;
+    return extractThreadId(event);
   } catch {
     return null;
   }
@@ -771,7 +791,11 @@ function dispatchToCodex(opts, brief, run, writeResult, env) {
       finalMessage,
       touchedFiles: gitTouchedFiles(opts.cd),
       ...(succeeded ? {} : { stderrTail: stderrTail(run.stderrPath) }),
-      ...(watchdogFired ? { error: `codex did not finish within --timeout ${opts.timeout}; killed by the relay watchdog` } : {}),
+      ...(watchdogFired
+        ? { error: `codex did not finish within --timeout ${opts.timeout}; killed by the relay watchdog` }
+        : !succeeded && lastEventError
+          ? { error: `codex reported: ${lastEventError}`, limitReached: LIMIT_PATTERN.test(lastEventError) }
+          : {}),
     });
     printSummary(result, run.resultPath);
     process.exit(result.exitCode);
@@ -815,6 +839,8 @@ function printSummary(result, resultPath) {
   lines.push(`relay: ${result.status} (exit ${result.exitCode}${result.signal ? `, killed by ${result.signal}` : ""})  ·  codex ${result.codexVersion ?? "?"}`);
   if (result.signal === "SIGKILL" && result.status === "failed") lines.push("hint: the host killed the process (commonly the OOM killer or a supervisor timeout) — this is not a codex error; check host memory and re-dispatch, or split the task into smaller briefs.");
   if (result.signal === "SIGTERM" && result.status === "failed") lines.push("hint: something outside the relay terminated codex (a supervisor, the session ending, or a manual kill) — when the relay itself does the killing it reports status \"timeout\" or \"aborted\" instead; inspect the working tree before re-dispatching.");
+  if (result.error) lines.push(`error: ${result.error}`);
+  if (result.limitReached) lines.push("hint: Codex refused on a usage or rate limit; this is not a review or implementation verdict. Retry after the reset or use another implementer.");
   if (result.resumeLast) lines.push("mode: resumed most recent session");
   if (result.session) lines.push(`mode: resumed session ${result.session}`);
   if (result.threadId) lines.push(`thread id (resume with: --session ${result.threadId}): ${result.threadId}`);
