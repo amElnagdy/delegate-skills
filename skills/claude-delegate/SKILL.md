@@ -42,6 +42,9 @@ explicitly asks for delegation to another Claude Code process or session.
 4. On Linux/WSL2, Claude's sandbox dependencies are installed. The normal relay profile is
    configured to fail when the sandbox is unavailable instead of silently running shell commands
    unsandboxed. Existing merged settings can still affect the effective boundary.
+5. Start the relay from a terminal or a service, not from a session the Claude desktop app launched:
+   children of that session are held to `default` permission mode and cannot edit (see
+   [dispatch-and-poll.md](references/dispatch-and-poll.md), Failure recovery).
 
 ## The loop
 
