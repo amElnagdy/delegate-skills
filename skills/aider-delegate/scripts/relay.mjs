@@ -320,7 +320,7 @@ function parseDuration(duration) {
 
 function gitTouchedFiles(cwd) {
   try {
-    const output = execFileSync("git", ["status", "--porcelain"], {
+    const output = execFileSync("git", ["status", "--porcelain", "-z"], {
       cwd,
       encoding: "utf8",
       timeout: 10_000,
@@ -328,7 +328,21 @@ function gitTouchedFiles(cwd) {
       stdio: ["ignore", "pipe", "ignore"],
       maxBuffer: 64 * 1024 * 1024,
     });
-    return output.split("\n").map((line) => line.trimEnd()).filter(Boolean);
+    // -z keeps each name as it is on disk, unquoted. A rename or copy is followed by its
+    // origin as a separate field; join the two back into "XY origin -> path".
+    const fields = output.split("\0").filter((field) => field.length > 0);
+    const lines = [];
+    for (let i = 0; i < fields.length; i += 1) {
+      const entry = fields[i];
+      const status = entry.slice(0, 2);
+      if (status.includes("R") || status.includes("C")) {
+        i += 1;
+        lines.push(`${status} ${fields[i]} -> ${entry.slice(3)}`);
+      } else {
+        lines.push(entry);
+      }
+    }
+    return lines;
   } catch {
     return null;
   }
@@ -360,9 +374,9 @@ function withoutAiderArtifacts(touchedFiles) {
   return touchedFiles.filter((line) => {
     // git porcelain v1: two status columns, a space, then the path. A rename reports
     // `old -> new`; judge the destination, which is what the run actually wrote.
-    const entry = line.slice(3).trim();
+    const entry = line.slice(3);
     const target = entry.includes(" -> ") ? entry.slice(entry.lastIndexOf(" -> ") + 4) : entry;
-    return !isAiderGenerated(target.replace(/^"|"$/g, ""));
+    return !isAiderGenerated(target);
   });
 }
 
