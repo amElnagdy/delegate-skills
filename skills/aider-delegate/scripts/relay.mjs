@@ -374,7 +374,7 @@ function withoutAiderArtifacts(touchedFiles) {
   return touchedFiles.filter((line) => {
     // git porcelain v1: two status columns, a space, then the path. A rename reports
     // `old -> new`; judge the destination, which is what the run actually wrote.
-    const entry = line.slice(3).trim();
+    const entry = line.slice(3);
     const target = entry.includes(" -> ") ? entry.slice(entry.lastIndexOf(" -> ") + 4) : entry;
     return !isAiderGenerated(target);
   });
