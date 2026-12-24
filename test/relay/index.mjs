@@ -28,6 +28,7 @@ import { runGrokGitTrust } from "./grok-git-trust.mjs";
 import { runMuse } from "./muse.mjs";
 import { runDevin } from "./devin.mjs";
 import { runTrae } from "./trae.mjs";
+import { runTouchedFiles } from "./touched-files.mjs";
 
 export const runners = [
   ["package-shape", runPackageShape],
@@ -59,5 +60,6 @@ export const runners = [
   ["muse", runMuse],
   ["devin", runDevin],
   ["trae", runTrae],
+  ["touched-files", runTouchedFiles],
   ["delegate-setup", runDelegateSetup],
 ];
