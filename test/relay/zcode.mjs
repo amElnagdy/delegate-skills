@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export async function runZcode(h) {
@@ -172,7 +172,7 @@ export async function runZcode(h) {
   // repoints the child's home at it. The key must come from the environment, so
   // these assert the generated file never carries one.
   const modelTriple = [
-    "--model", "openrouter/z-ai/glm-5.2:free",
+    "--model", "openrouter/vendor/sample-model:free",
     "--model-base-url", "https://openrouter.ai/api/v1",
     "--model-kind", "openai-compatible",
   ];
@@ -192,9 +192,9 @@ export async function runZcode(h) {
   };
 
   for (const [label, extra, env] of [
-    ["--model without its two companions", ["--model", "openrouter/z-ai/glm-5.2:free"], { ...h.baseEnv, ...modelKeyEnv }],
+    ["--model without its two companions", ["--model", "openrouter/vendor/sample-model:free"], { ...h.baseEnv, ...modelKeyEnv }],
     ["--model-kind without --model", ["--model-kind", "openai-compatible"], { ...h.baseEnv, ...modelKeyEnv }],
-    ["an unqualified model id", [...modelTriple.slice(0, 1), "glm-5.2", ...modelTriple.slice(2)], { ...h.baseEnv, ...modelKeyEnv }],
+    ["an unqualified model id", [...modelTriple.slice(0, 1), "sample-model", ...modelTriple.slice(2)], { ...h.baseEnv, ...modelKeyEnv }],
     ["an unknown provider kind", [...modelTriple.slice(0, 4), "--model-kind", "not-a-kind"], { ...h.baseEnv, ...modelKeyEnv }],
     ["a non-http base URL", [...modelTriple.slice(0, 2), "--model-base-url", "file:///etc/passwd", ...modelTriple.slice(4)], { ...h.baseEnv, ...modelKeyEnv }],
     ["a base URL carrying user:password", [...modelTriple.slice(0, 2), "--model-base-url", "https://user:pass@openrouter.ai/api/v1", ...modelTriple.slice(4)], { ...h.baseEnv, ...modelKeyEnv }],
@@ -248,12 +248,12 @@ export async function runZcode(h) {
       !raw.includes("smoke-not-a-real-key") &&
       parsed.provider.openrouter.options.apiKey === undefined);
     h.check("zcode model: provider routing and the model are pinned",
-      parsed.model.main === "openrouter/z-ai/glm-5.2:free" &&
+      parsed.model.main === "openrouter/vendor/sample-model:free" &&
       parsed.provider.openrouter.kind === "openai-compatible" &&
       parsed.provider.openrouter.options.baseURL === "https://openrouter.ai/api/v1" &&
       parsed.provider.openrouter.options.apiKeyRequired === true &&
       // The model id keeps every segment after the FIRST slash.
-      Object.keys(parsed.provider.openrouter.models)[0] === "z-ai/glm-5.2:free");
+      Object.keys(parsed.provider.openrouter.models)[0] === "vendor/sample-model:free");
   }
 
   const childEnvSeen = existsSync(modelEnvFile) ? JSON.parse(readFileSync(modelEnvFile, "utf8")) : {};
@@ -263,7 +263,7 @@ export async function runZcode(h) {
     childEnvSeen.USERPROFILE === generatedHome);
 
   h.check("zcode model: the pinned model and its home are recorded in the result",
-    modelResult.model === "openrouter/z-ai/glm-5.2:free" && typeof modelResult.modelHome === "string");
+    modelResult.model === "openrouter/vendor/sample-model:free" && typeof modelResult.modelHome === "string");
 
   // Regression: the generated home used to live under --out-dir, so a --model
   // --read-only run with --out-dir inside the repo filled the worktree with
@@ -300,6 +300,46 @@ export async function runZcode(h) {
     tripRun.status === 0 &&
     tripValue.readOnlyViolation === false &&
     !existsSync(join(tripOutDir, "zcode-home")));
+
+  // The generated home goes under the system temp dir, and that dir can itself sit
+  // inside the repo under review. --cd is a subdirectory here, so the check has to
+  // use the repository root. The sibling shares the repo's name as a string prefix
+  // and must still be allowed.
+  const tempRepo = h.freshRepo("work-zcode-model-temp");
+  const tempRepoSub = join(tempRepo, "sub");
+  const tempInside = join(tempRepo, "tmp");
+  const tempSibling = `${tempRepo}-sibling`;
+  for (const dir of [tempRepoSub, tempInside, tempSibling]) mkdirSync(dir);
+  const runWithTemp = (label, tempDir) => {
+    const outDir = join(h.scratch, `out-model-temp-${label}-zcode`);
+    const run = spawnSync(process.execPath, [
+      h.relayPath("zcode"), "--brief", h.briefPath, "--cd", tempRepoSub,
+      "--out-dir", outDir, ...modelTriple,
+    ], {
+      env: {
+        ...h.baseEnv, ...modelKeyEnv,
+        // os.tmpdir() reads TMPDIR on POSIX and TEMP/TMP on win32.
+        TMPDIR: tempDir, TEMP: tempDir, TMP: tempDir,
+        SMOKE_MODE: "zcode-success",
+        SMOKE_ARGS_FILE: join(h.scratch, `args-model-temp-${label}-zcode`),
+      },
+      encoding: "utf8",
+    });
+    return { run, outDir };
+  };
+  const insideTemp = runWithTemp("inside", tempInside);
+  h.check("zcode model: a temp dir inside the repo is rejected before artifacts",
+    insideTemp.run.status === 2 &&
+    insideTemp.run.stderr.includes("inside the repository") &&
+    !existsSync(insideTemp.outDir) &&
+    readdirSync(tempInside).length === 0);
+  const missingTemp = runWithTemp("missing", join(h.scratch, "no-such-temp-dir"));
+  h.check("zcode model: a temp dir that does not exist is rejected before artifacts",
+    missingTemp.run.status === 2 && !existsSync(missingTemp.outDir));
+  const siblingTemp = runWithTemp("sibling", tempSibling);
+  h.check("zcode model: a temp dir beside the repo is accepted",
+    siblingTemp.run.status === 0 &&
+    readdirSync(tempSibling).some((name) => name.startsWith("delegate-zcode-home-")));
 
   const plainOutDir = join(h.scratch, "out-model-absent-zcode");
   spawnSync(process.execPath, [

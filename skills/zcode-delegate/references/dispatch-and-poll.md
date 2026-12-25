@@ -59,7 +59,9 @@ repo under review. The read-only tripwire cannot exclude a tree whose contents d
 the run creates them, since git collapses an untracked directory into a single entry and the
 exclusion list matches whole paths. Keeping the home out of the repository is what makes a
 `--model --read-only` run report `readOnlyViolation: false` instead of accusing ZCode of writes it
-never made.
+never made. So a system temp dir that is itself inside the repository (`TMPDIR=<repo>/tmp`), or that
+does not exist, exits 2 before any artifact: point `TMPDIR` (`TEMP` on Windows) at an existing
+directory outside the repository.
 
 The generated provider block carries `kind`, `baseURL`, and `apiKeyRequired`, and no `apiKey`. The
 key comes from the environment: the relay checks only that a candidate variable is present, and never
@@ -70,7 +72,8 @@ Because ZCode's session store also lives under that home, a `--model` run's sess
 the run — hence the mutual exclusion with `--session` and `--resume-last`.
 
 Both the home-derived config path and the environment fallback for the key are undocumented ZCode
-behaviour, verified against zcode 0.16.5.
+behaviour that a ZCode update could change; the README's Verification status names the CLI version
+they were run against.
 
 ### Why `build` and `edit` are rejected
 

@@ -110,7 +110,7 @@ as the id, and the relay cannot discover them:
 
 ```bash
 node "<skill-dir>/scripts/relay.mjs" --brief brief.txt --cd /path/to/repo \
-  --model openrouter/z-ai/glm-5.2:free \
+  --model "openrouter/<vendor>/<model>" \
   --model-base-url https://openrouter.ai/api/v1 \
   --model-kind openai-compatible
 ```
@@ -129,15 +129,18 @@ never reads a key's value. ZCode resolves the key itself from `<PROVIDER>_API_KE
 that a kind of `anthropic` puts `ANTHROPIC_API_KEY` in that chain, so a key exported for something
 else would be sent to the base URL you named — prefer the `<PROVIDER>_API_KEY` form.
 
-Two limits:
+Three limits:
 
+- **The system temp dir must be outside the repository.** The generated home goes there and fills with
+  live ZCode state, so with `TMPDIR` (`TEMP` on Windows) pointing inside the repo under review the
+  relay exits 2 rather than report that state as repository changes.
 - **`--model` cannot be combined with `--session` or `--resume-last`.** ZCode keeps its session store
   under the same home as the config, so a per-run home takes the sessions with it. The relay refuses
   the combination rather than start a fresh session under a resume flag.
 - **This rides behaviour ZCode does not document** — a config path derived from the home directory,
-  and an environment fallback for the key. Both were verified against zcode 0.16.5; a ZCode update
-  could change either. Without these flags the relay does not touch the home directory at all, and
-  ZCode uses whatever the user's own config selects.
+  and an environment fallback for the key. A ZCode update could change either; the README's
+  Verification status names the CLI version both were run against. Without these flags the relay does
+  not touch the home directory at all, and ZCode uses whatever the user's own config selects.
 
 Where the model is a **fleet lane** concern rather than a per-run one, note that `model` is still not
 a lane dial for `zcode` — see

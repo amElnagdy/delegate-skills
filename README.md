@@ -377,9 +377,10 @@ Per skill — platform, CLI version, and what the run exercised:
   `OPENCODE_ZEN_API_KEY` in the environment. Contract-tested alongside it: a partial flag set, an
   unqualified model id, an unknown `--model-kind`, a non-http base URL, a base URL carrying
   `user:password@` or a query string, `--model` with `--session`
-  and with `--resume-last`, and `--model` with no key variable present — each exiting 2 before any
-  artifact; the generated config asserted free of an `apiKey` field; both `HOME` and `USERPROFILE`
-  asserted repointed on the child; and a run without `--model` leaving the home untouched. Not run
+  and with `--resume-last`, `--model` with no key variable present, and `--model` with a system temp
+  dir that is inside the repository or missing — each exiting 2 before any artifact; the generated
+  config asserted free of an `apiKey` field; both `HOME` and `USERPROFILE` asserted repointed on the
+  child; and a run without `--model` leaving the home untouched. Not run
   against an `anthropic`-kind provider through these flags: Z.AI's quota was exhausted at the time.
 - `zcode-delegate` — Windows, `zcode` 0.16.1: read-only (`plan`) run leaving a clean tree with the
   Git tripwire false; write run under `yolo` creating the briefed file and reporting it in

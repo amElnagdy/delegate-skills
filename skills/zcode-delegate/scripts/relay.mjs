@@ -43,13 +43,14 @@
  *   --session <id>          Continue a specific ZCode session by its sess_... id (from a
  *                           prior result.json). Mutually exclusive with --resume-last.
  *   --model <provider/model>  Pin one provider and model for this run, e.g.
- *                           openrouter/z-ai/glm-5.2:free. Requires --model-base-url
+ *                           openrouter/<vendor>/<model>. Requires --model-base-url
  *                           and --model-kind. ZCode has no --model flag, so the relay
  *                           generates a config in a per-run home under the system temp
  *                           dir and points the child there (a home fills with live
  *                           ZCode state, so it must not land in the repo under
- *                           review); the API key is NOT written, it must be in the
- *                           environment (<PROVIDER>_API_KEY or ZCODE_API_KEY). Cannot
+ *                           review: a temp dir inside that repo is refused); the
+ *                           API key is NOT written, it must be in the environment
+ *                           (<PROVIDER>_API_KEY or ZCODE_API_KEY). Cannot
  *                           be combined with --session or --resume-last, because that
  *                           per-run home takes ZCode's session store with it.
  *                           Without these flags ZCode uses the model its own config
@@ -122,17 +123,16 @@ const SAFE_TOOLS = /^[A-Za-z0-9][A-Za-z0-9 ,.:*()_/-]*$/;
 // pointing the CHILD's home at it. The generated config carries the provider's
 // routing only — never a key. ZCode resolves the key from the environment, so
 // the relay writes no apiKey field and never reads a key's value.
-// Verified against zcode 0.16.5; this rides undocumented behaviour and an app
-// update could change it, which is why the flags are explicit rather than
-// discovered from the user's own config.
+// This rides undocumented behaviour (the README's Verification status names the
+// CLI version it was run against) and an app update could change it, which is
+// why the flags are explicit rather than discovered from the user's own config.
 const ZCODE_PROVIDER_KINDS = new Set(["anthropic", "openai", "openai-compatible"]);
 // The provider segment keys the generated config and derives an environment
 // variable name, so keep it to the shape ZCode's own name-to-env mapping folds
 // cleanly (it uppercases and replaces every non-alphanumeric run with "_").
 const SAFE_PROVIDER = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 // Model ids may themselves contain slashes and a colon suffix — openrouter's
-// "nvidia/nemotron-3-ultra-550b-a55b:free", baseten's "moonshotai/Kimi-K3" —
-// so only the FIRST slash separates provider from model.
+// "<vendor>/<model>:free" — so only the FIRST slash separates provider from model.
 const SAFE_MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
 const SAFE_BASE_URL = /^https?:\/\/[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]+$/;
 
@@ -285,7 +285,7 @@ function validateModelSelection(opts) {
   }
   const slash = opts.model.indexOf("/");
   if (slash <= 0 || slash === opts.model.length - 1) {
-    fail(`--model "${opts.model}" must be provider/model, e.g. openrouter/z-ai/glm-5.2:free`);
+    fail(`--model "${opts.model}" must be provider/model, e.g. openrouter/<vendor>/<model>`);
   }
   opts.modelProvider = opts.model.slice(0, slash);
   opts.modelId = opts.model.slice(slash + 1);
@@ -320,6 +320,7 @@ function validateModelSelection(opts) {
   if (!candidates.some((name) => process.env[name] !== undefined)) {
     fail(`no API key in the environment for provider "${opts.modelProvider}": set one of ${candidates.join(", ")} (the relay writes no apiKey to the generated config, so the key must come from the environment)`);
   }
+  opts.modelHomeBase = modelHomeBase(opts.cd);
 }
 
 /**
@@ -875,10 +876,11 @@ function prepareRunDir(opts, brief) {
  * exclude a tree whose contents are unknown until the run creates them — git
  * collapses the whole directory into one untracked entry, and the relay's
  * exclusion list matches whole paths. Writing outside the repository keeps that
- * state where no tripwire, diff, or `touchedFiles` report can see it.
+ * state where no tripwire, diff, or `touchedFiles` report can see it;
+ * modelHomeBase is what guarantees the outside.
  */
 function writeModelHome(opts) {
-  const home = mkdtempSync(join(tmpdir(), "delegate-zcode-home-"));
+  const home = mkdtempSync(join(opts.modelHomeBase, "delegate-zcode-home-"));
   const configDir = join(home, ".zcode", "cli");
   mkdirSync(configDir, { recursive: true });
   const config = {
@@ -895,6 +897,29 @@ function writeModelHome(opts) {
   };
   writeFileSync(join(configDir, "config.json"), `${JSON.stringify(config, null, 2)}\n`, "utf8");
   return home;
+}
+
+/**
+ * The directory that will hold the generated home: the system temp dir, refused
+ * when it sits inside the repository under review (TMPDIR=<repo>/tmp), because
+ * ZCode's own state would then show up as repository changes. Real paths on both
+ * sides, so a symlinked temp dir cannot hide where it lands. Refused rather than
+ * moved: no other directory is known to be writable and outside the repository.
+ */
+function modelHomeBase(cwd) {
+  let base;
+  try { base = realpathSync.native(tmpdir()); } catch {
+    fail(`--model needs the system temp dir for its generated home, but "${tmpdir()}" cannot be resolved; point TMPDIR (TEMP on Windows) at an existing directory`);
+  }
+  const root = gitRepoRoot(cwd);
+  // No repository means no diff or tripwire for the home to disturb.
+  if (root === null) return base;
+  const fromRoot = relative(realpathSync.native(root), base);
+  const outside = fromRoot === ".." || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot);
+  if (!outside) {
+    fail(`--model cannot use the system temp dir "${base}": it is inside the repository under review, so ZCode's own state there would be reported as repository changes; point TMPDIR (TEMP on Windows) outside the repository`);
+  }
+  return base;
 }
 
 /**
