@@ -449,7 +449,7 @@ for (const [mode, expectedTail] of [
   ["codex-stderr-window-boundary", ["first complete diagnostic", "last diagnostic"]],
   ["codex-version-fail", ["fake version failure"]],
 ]) {
-  const outDir = join(h.scratch, `out-${mode}`);
+  const outDir = join(h.scratch, `out-stderr-${mode}`);
   const run = spawnSync(process.execPath,
     ["--max-old-space-size=32", h.relayPath("codex"), "--brief", h.briefPath,
       "--cd", h.freshRepo(`work-${mode}`), "--out-dir", outDir],

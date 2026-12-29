@@ -51,6 +51,13 @@ if (versionProbe && process.env.SMOKE_MODE === "grok-spawn-error" && process.pla
 } else if (versionProbe && /-version-fail-silent$/.test(process.env.SMOKE_MODE || "")) {
   process.exit(7);
 } else if (versionProbe && /-version-fail$/.test(process.env.SMOKE_MODE || "")) {
+  const prefix = process.env.SMOKE_STDERR_PREFIX_FILE;
+  if (prefix) fs.writeFileSync(prefix, "prefix from preflight\n", { flag: "r+" });
+  const swap = process.env.SMOKE_STDERR_SWAP_FILE;
+  if (swap) {
+    fs.renameSync(swap, swap.replace(/\.txt$/, ".moved"));
+    fs.writeFileSync(swap, "foreign\n", { flag: "wx" });
+  }
   console.error("fake version failure");
   process.exit(7);
 } else if (versionProbe) {
@@ -769,6 +776,30 @@ if (["omp-success", "omp-error"].includes(process.env.SMOKE_MODE)) {
       payload: { kind: "run_terminal", terminal: "completed", text: "fake muse completed" },
     }));
   }
+  process.exit(0);
+} else if (process.env.SMOKE_MODE === "codex-rejects-flag") {
+  fs.writeSync(2, "error: unexpected argument '--disable' found\n");
+  process.exit(2);
+} else if (process.env.SMOKE_MODE === "codex-gated-final") {
+  if (process.env.SMOKE_ARGS_FILE) fs.writeFileSync(process.env.SMOKE_ARGS_FILE, JSON.stringify(args));
+  const output = args.indexOf("-o");
+  if (output < 0) throw new Error("fake: missing -o");
+  fs.writeFileSync(args[output + 1].replace(/^"(.*)"$/, "$1"), (process.env.SMOKE_FINAL_TEXT || "fake codex final") + "\n");
+  fs.writeSync(2, "gated: before release\n");
+  if (process.env.SMOKE_READY_FILE) fs.writeFileSync(process.env.SMOKE_READY_FILE, String(process.pid));
+  const release = process.env.SMOKE_RELEASE_FILE;
+  const deadline = Date.now() + 10_000;
+  const sleeper = new Int32Array(new SharedArrayBuffer(4));
+  while (release && !fs.existsSync(release)) {
+    if (Date.now() >= deadline) {
+      fs.writeSync(2, "fake: release timed out\n");
+      process.exit(9);
+    }
+    Atomics.wait(sleeper, 0, 0, 50);
+  }
+  fs.writeSync(1, '{"type":"thread.started","thread_id":"thread-gated"}\n');
+  fs.writeSync(1, '{"type":"turn.completed"}');
+  fs.writeSync(2, "gated: after release\n");
   process.exit(0);
 } else if (["devin-success", "devin-error", "devin-auth-fail", "devin-quota"].includes(process.env.SMOKE_MODE)) {
   const argValue = (flag) => {

@@ -108,6 +108,10 @@ drop the now-unused import." | node "<skill-dir>/scripts/relay.mjs" --resume-las
 
 (`<skill-dir>` is this skill's install directory — see [dispatch-and-poll.md](dispatch-and-poll.md).)
 
+If the first run was isolated or lane-dispatched, repeat its `--lane` and every explicit flag on the
+resume (`--isolated` or `--no-isolated`, `--windows-sandbox`), and name the sandbox if the lane does
+not. A resume also needs a new `--out-dir` if you pass one.
+
 `--session <threadId>` (or `--resume-last`) keeps Codex's context from the first run, so a short delta is enough. Then review
 again — rework gets the same gate-rerun, test check, diff-read, and sweep as the original, no
 shortcuts. Repeat until it's right, then commit.
