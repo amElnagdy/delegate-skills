@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const REQUIRED_PINS = [
@@ -90,6 +90,25 @@ export async function runAider(h) {
     && dryArgs.includes("--dry-run")
     && existsSync(join(dryOutDir, "result.json"))
     && h.result(dryOutDir).readOnly === true);
+
+  // Windows file names cannot end with a space
+  if (!h.WIN) {
+    const spacedDir = h.freshRepo("work-spaced-aider");
+    // a user's file, not Aider's own history: the trailing space is part of the name
+    writeFileSync(join(spacedDir, ".aider.chat.history.md "), "mine\n");
+    const spacedRun = spawnSync(process.execPath, [
+      h.relayPath("aider"),
+      "--brief", h.briefPath,
+      "--cd", spacedDir,
+      "--out-dir", join(h.scratch, "out-spaced-aider"),
+      "--read-only",
+    ], {
+      env: { ...h.baseEnv, SMOKE_MODE: "aider-success", SMOKE_ARGS_FILE: join(h.scratch, "args-spaced-aider") },
+      encoding: "utf8",
+    });
+    h.check("aider read-only: a trailing space keeps a user file from passing as Aider's own",
+      spacedRun.stdout.includes("warning: --read-only"));
+  }
 
   const resumeOutDir = join(h.scratch, "out-resume-aider");
   const resumeArgsFile = join(h.scratch, "args-resume-aider");
