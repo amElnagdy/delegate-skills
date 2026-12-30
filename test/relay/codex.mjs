@@ -143,6 +143,53 @@ for (const [name, value] of [
   h.check(`codex web-search: ${name} is rejected before artifacts`,
     run.status === 2 && /--web-search/.test(run.stderr) && !/unknown option/.test(run.stderr) && !existsSync(outDir));
 }
+// ---- codex --service-tier selects Codex's service tier per run ----
+const captureServiceTier = (name, flags) => {
+  const outDir = join(h.scratch, `out-service-tier-${name}-codex`);
+  const argsFile = join(h.scratch, `args-service-tier-${name}-codex`);
+  const run = spawnSync(process.execPath,
+    [h.relayPath("codex"), "--brief", h.briefPath, "--cd", h.freshRepo(`work-service-tier-${name}-codex`), "--out-dir", outDir, ...flags],
+    { env: { ...h.baseEnv, SMOKE_MODE: "capture", SMOKE_ARGS_FILE: argsFile }, encoding: "utf8" });
+  const args = existsSync(argsFile) ? JSON.parse(readFileSync(argsFile, "utf8")) : [];
+  const result = existsSync(join(outDir, "result.json")) ? h.result(outDir) : null;
+  return { status: run.status, args, result };
+};
+const serviceTierOverrides = (args) => configOverrides(args).filter((override) => override.startsWith("service_tier="));
+// Codex and the account own the tier list, so a tier they add later must pass through untouched.
+for (const tier of ["fast", "future-tier"]) {
+  const run = captureServiceTier(`tier-${tier}`, ["--service-tier", tier]);
+  h.check(`codex service-tier: ${tier} is forwarded as the only service_tier override and recorded`,
+    run.status === 0 && JSON.stringify(serviceTierOverrides(run.args)) === JSON.stringify([`service_tier=${tier}`])
+      && run.result?.serviceTier === tier);
+}
+h.check("codex service-tier: omitted, no service_tier override is sent and null is recorded",
+  effortRun.status === 0 && effortArgs.length > 0
+    && serviceTierOverrides(effortArgs).length === 0 && h.result(effortOutDir).serviceTier === null);
+// Codex keeps every -c that follows `resume` and drops any placed before it.
+const serviceTierSession = captureServiceTier("session", ["--session", "thread-abc", "--service-tier", "fast", "--effort", "low"]);
+h.check("codex service-tier: re-applied after resume on --session",
+  serviceTierSession.status === 0 && serviceTierSession.args.slice(0, 3).join(" ") === "exec resume thread-abc"
+    && serviceTierOverrides(serviceTierSession.args.slice(3)).includes("service_tier=fast")
+    && configOverrides(serviceTierSession.args.slice(3)).includes("model_reasoning_effort=low"));
+h.check("codex service-tier: recorded on a resumed run", serviceTierSession.result?.serviceTier === "fast");
+const serviceTierResumeLast = captureServiceTier("resume-last", ["--resume-last", "--service-tier", "fast"]);
+const serviceTierResumeAt = serviceTierResumeLast.args.indexOf("resume");
+h.check("codex service-tier: re-applied after resume on --resume-last",
+  serviceTierResumeLast.status === 0 && serviceTierResumeAt > 0 && serviceTierResumeLast.args[serviceTierResumeAt + 1] === "--last"
+    && serviceTierOverrides(serviceTierResumeLast.args.slice(serviceTierResumeAt)).includes("service_tier=fast"));
+for (const [name, value] of [
+  ["an empty value", ""],
+  ["an option-like value", "--read-only"],
+  ["a value with a space", "fast now"],
+  ["a shell-unsafe value", "fast&whoami"],
+]) {
+  const outDir = join(h.scratch, `out-service-tier-${name.replaceAll(" ", "-")}-codex`);
+  const run = spawnSync(process.execPath,
+    [h.relayPath("codex"), "--brief", h.briefPath, "--out-dir", outDir, "--service-tier", value],
+    { env: h.baseEnv, encoding: "utf8" });
+  h.check(`codex service-tier: ${name} is rejected before artifacts`,
+    run.status === 2 && /--service-tier/.test(run.stderr) && !/unknown option/.test(run.stderr) && !existsSync(outDir));
+}
 // ---- codex --subagent-model / --subagent-effort set the defaults for spawned subagents ----
 const subagentOverrides = (args) => configOverrides(args).filter((override) => override.startsWith("agents."));
 const captureSubagent = (name, flags) => {
