@@ -32,6 +32,8 @@ node "<skill-dir>/scripts/relay.mjs" --brief brief.txt --cd /path/to/repo
 | `--lane <name>` | Fleet lane from `delegate-setup` config. Applies that lane's dials; fails if the lane's `implementer` is not this relay. Explicit dial flags win. Per-orchestrator global fleets: export `DELEGATE_ORCHESTRATOR=<identity>` with the dispatch — the relay passes its environment to the fleet resolver, never guessing the identity from the implementer key, and an invalid or unconfigured selector exits 2 before the implementer starts. See the delegate-setup fleet schema. |
 | `--out-dir <dir>` | Artifact directory (default: a fresh directory under the system temp directory). |
 | `--timeout <dur>` | Relay watchdog, such as `30m`, `90s`, or `2h` (default: off). |
+| `--gate <command>` | Repeatable. After a completed write run the relay runs each command itself with `sh -c`, on the host in the orchestrator's environment, in `--cd`, stopping at the first failure. Records `result.json.gate` (`source: "relay"`, `status` `pass`/`fail`/`timeout`/`skipped`/`aborted`, each command's exit code, `outputTail`, full log `gate.txt`). A failed gate exits 4 with `status: "completed"`. `skipped` when the run did not complete; not allowed with `--read-only`; not supported on native Windows. |
+| `--gate-timeout <dur>` | Per-command limit for `--gate` (default `30m`); the command's process group is killed on expiry. |
 | `--model <name>` | Claude model alias or full name (default: Claude's configured choice). The relay does not pin a model version. |
 | `--effort <level>` | Claude effort: `low`, `medium`, `high`, `xhigh`, `max`, or `ultracode`; availability depends on the model. |
 | `--max-turns <n>` | Positive agentic-turn cap. |
