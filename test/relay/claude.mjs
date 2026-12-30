@@ -44,6 +44,7 @@ export async function runClaude(h) {
     h.check("claude success: brief delivered through stdin", capture.brief === "smoke brief: run until killed.");
     h.check("claude success: inherited CLAUDECODE removed", capture.claudeCode === null);
     h.check("claude success: child-session marker preserved", capture.childSession === "1");
+    h.check("claude success: implementer marker set for hooks", capture.delegateImplementer === "claude-delegate");
     h.check("claude success: print stream-json launch selected",
       capture.args.includes("-p") &&
       h.pair(capture.args, "--output-format", "stream-json") &&

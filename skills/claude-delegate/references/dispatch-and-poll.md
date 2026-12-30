@@ -14,8 +14,10 @@ claude auth status
 The relay performs its own `claude --version` preflight and records the answer as `claudeVersion`.
 When an orchestrator is itself Claude Code, the relay removes only inherited `CLAUDECODE` from the
 child environment so a separate CLI process can start. It preserves credentials,
-`CLAUDE_CODE_CHILD_SESSION`, and every other environment entry. Version preflight uses that same
-environment.
+`CLAUDE_CODE_CHILD_SESSION`, and every other environment entry. It also sets
+`DELEGATE_IMPLEMENTER=claude-delegate` so hooks that load in the child (usage or handover guards,
+notifications, lane checks) can detect a delegated implementer and skip orchestrator-only work.
+Version preflight uses that same environment.
 
 ## Dispatch
 

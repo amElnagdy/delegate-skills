@@ -391,7 +391,10 @@ function readBrief(opts) {
 }
 
 function childEnvironment() {
-  const env = { ...process.env };
+  // Marks the child as a delegated implementer. Hooks and settings inherited from the
+  // orchestrator's environment (usage or handover guards, lane checks, notifications)
+  // can test for it and skip work that only makes sense for the orchestrator.
+  const env = { ...process.env, DELEGATE_IMPLEMENTER: "claude-delegate" };
   if (process.platform === "win32") {
     for (const key of Object.keys(env)) {
       if (key.toUpperCase() === "CLAUDECODE") delete env[key];
