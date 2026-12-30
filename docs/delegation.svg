@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1280" height="352" viewBox="0 0 320 88" role="img" aria-labelledby="name description">
+  <title id="name">delegate-skills</title>
+  <desc id="description">Two little computers on a moonlit rooftop. The orchestrator sends a brief to the implementer, who returns a diff for review.</desc>
+  <style>
+    @media (prefers-reduced-motion: no-preference) {
+      #brief {animation: send 8s -1.8s infinite}
+      #diff {animation: reply 8s -1.8s infinite}
+      #eyes {animation: blink 8s steps(1) infinite; transform-origin: 25px 17px}
+      #stars {animation: glint 4s steps(2) infinite}
+      @keyframes send {
+        0%,44%,100% {transform:translateX(-78px);opacity:0}
+        5% {transform:translateX(-78px);opacity:1}
+        39% {transform:translateX(78px);opacity:1}
+        43% {transform:translateX(78px);opacity:0}
+      }
+      @keyframes reply {
+        0%,48%,94%,100% {transform:translateX(78px);opacity:0}
+        53% {transform:translateX(78px);opacity:1}
+        88% {transform:translateX(-78px);opacity:1}
+        93% {transform:translateX(-78px);opacity:0}
+      }
+      @keyframes blink {12%,88% {transform:scaleY(.18)} 14%,90% {transform:scaleY(1)}}
+      @keyframes glint {0%,100% {opacity:1} 50% {opacity:.32}}
+    }
+  </style>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#14152d"/><stop offset=".65" stop-color="#302654"/>
+      <stop offset=".88" stop-color="#784373"/><stop offset="1" stop-color="#ed8164"/>
+    </linearGradient>
+    <path id="spark" d="M0-3h1v2h1v1h2v1H2v1H1v2H0V2h-1V1h-2V0h2v-1h1z"/>
+    <pattern id="city" width="113" height="27" patternUnits="userSpaceOnUse">
+      <path fill="#36294e" d="M0 13h7v-3h4V8h3v2h4v7h8V5h5V3h3v2h2v15h10v-9h8v5h7v-3h7V8h6V1h1v7h5v9h9v-5h4v-2h2v2h5v3h5v-5h8v17H0z"/>
+      <path fill="#e89178" d="M9 14h2v1H9zm5 3h2v1h-2zM28 8h1v2h-1zm3 0h1v2h-1zm0 5h1v2h-1zm38-3h3v1h-3zm5 5h3v1h-3zm0-4h3v1h-3zM92 14h4v1h-4zm-45-1h4v1h-4z"/>
+      <path fill="#211d39" d="M0 17h12v3h7v-5h4v-2h1v2h4v7h11v-7h2v-3h2v3h5v5h14v-4h3v-2h1v2h6v8h9v-4h5v-6h3v6h9v-3h15v10H0z"/>
+      <path fill="#b56680" d="M21 17h2v1h-2zm19 0h1v2h-1zm4 0h2v2h-2zm20 2h5v1h-5zm41 2h3v1h-3z"/>
+    </pattern>
+    <!-- Each computer faces the other. The case and keyboard share a silhouette. -->
+    <g id="terminal">
+      <path fill="#100f23" d="M-2 3h4v-4h4v-2h38v2h4v3h2v32h-2v4h-4v3h3v3h5v3h3v6H8v-5H4v-3H2v-3H0v-5h-2z"/>
+      <path fill="var(--shade)" d="M0 4h3V1h4v-2h36v2h3v3h2v29h-2v3h-4v4H10v-2H4v-2H0z"/>
+      <path fill="var(--base)" d="M3 2h4v-3h36v2h3v2H12v2H3zM10 5h36v30h-2v2H12v-2h-2z"/>
+      <path fill="var(--light)" d="M3 2h4v-3h36v2H12v2h-2v2H3zm9 1h34v2H12z"/>
+      <path fill="#201c32" d="M2 10h1v12H2zm3 0h1v12H5zm3 0h1v12H8z"/>
+      <path fill="var(--shade)" d="M13 8h2V6h27v2h2v19h-2v2H15v-2h-2z"/>
+      <path fill="var(--light)" d="M14 25h29v3h-2v1H16v-1h-2z"/>
+      <path fill="#15152c" d="M14 9h2V7h25v2h2v16h-2v2H16v-2h-2z"/>
+      <path fill="#25203b" d="M16 11h2V9h21v2h2v12h-2v2H18v-2h-2z"/>
+      <path fill="#554361" d="M17 12h2v-2h5v1h-4v2h-1v3h-2z"/>
+      <path fill="#302238" d="M16 31h12v2H16zm19 0h7v3h-7zM6 40h4v-2h30v3H12v3H6z"/>
+      <path fill="#c5ff9b" d="M37 31h3v2h-3z"/>
+      <path fill="var(--shade)" d="M10 41h34v2h3v2h3v2h3v4H10z"/>
+      <path fill="var(--light)" d="M10 41h34v2h3v2h3v2h3v1H16v-2h-3v-2h-3z"/>
+      <path fill="#45354b" d="M15 42h5v1h-5zm6 0h4v1h-4zm5 0h4v1h-4zm5 0h4v1h-4zm5 0h6v1h-6zm-18 3h4v1h-4zm5 0h15v1H23zm16 0h7v1h-7z"/>
+    </g>
+    <!-- Hand-lettered lowercase wordmark on a 6 by 9 grid. -->
+    <path id="d" fill-rule="evenodd" d="M4 0h2v8H1V7H0V3h1V2h3zM2 4v2h2V4z"/>
+    <path id="e" fill-rule="evenodd" d="M1 2h4v1h1v3H2v.6h4V8H1V7H0V3h1zM2 3.5v1h2v-1z"/>
+    <path id="l" d="M0 0h2v6h1v2H1V7H0z"/>
+    <path id="g" fill-rule="evenodd" d="M1 2h5v7H5v1H0V8.5h4V7H1V6H0V3h1zM2 3.5v2h2v-2z"/>
+    <path id="a" fill-rule="evenodd" d="M1 2h4v1h1v5H1V7H0V5h1v-.75h3V3.5H1zM2 5.75v1h2v-1z"/>
+    <path id="t" d="M1 0h2v2h2v2H3v2h2v2H2V7H1V4H0V2h1z"/>
+    <path id="s" d="M1 2h5v1.5H2v.75h3V5h1v2H5v1H0V6.5h4v-.75H1V5H0V3h1z"/>
+    <path id="k" d="M0 0h2v4h1V3h1V2h2v2H5v1H4v1h1v1h1v1H3V6H2v2H0z"/>
+    <g id="word">
+      <use xlink:href="#d"/><use xlink:href="#e" x="7"/><use xlink:href="#l" x="14"/>
+      <use xlink:href="#e" x="18"/><use xlink:href="#g" x="25"/><use xlink:href="#a" x="32"/>
+      <use xlink:href="#t" x="39"/><use xlink:href="#e" x="45"/>
+      <path d="M53 4h5v2h-5z"/>
+      <use xlink:href="#s" x="60"/><use xlink:href="#k" x="67"/>
+      <path d="M74 0h2v1.5h-2zm0 2.5h2V8h-2z"/>
+      <use xlink:href="#l" x="77"/><use xlink:href="#l" x="81"/><use xlink:href="#s" x="85"/>
+    </g>
+  </defs>
+  <g shape-rendering="crispEdges">
+    <path fill="url(#sky)" d="M0 0h320v88H0z"/>
+    <g fill="#948bb9">
+      <path d="M8 9h1v1H8zm35 4h1v1h-1zm14-7h1v1h-1zM7 46h1v1H7zm63-15h1v1h-1zm8-24h1v1h-1zm14 5h1v1h-1zm21-5h2v1h-2zm16 20h1v1h-1zm52 0h1v1h-1zm21-21h1v1h-1zm31 5h1v1h-1zm26-3h1v1h-1zm13 7h1v1h-1zm39-3h1v1h-1zm2 22h1v1h-1zM57 58h2v1h-2zm23-2h1v1h-1zm51 2h1v1h-1zm103-3h1v1h-1zm22 2h1v1h-1z"/>
+    </g>
+    <path fill="#ffe4ae" d="M286 6h3v1h-2v2h-1v4h1v2h2v1h4v-1h2v-1h1v2h-1v1h-2v1h-6v-1h-2v-2h-1V9h1V7h1z"/>
+    <g id="stars" fill="#ffdc95">
+      <use xlink:href="#spark" transform="translate(13 17) scale(.7)"/>
+      <use xlink:href="#spark" transform="translate(104 28) scale(.55)"/>
+      <use xlink:href="#spark" transform="translate(248 15) scale(.65)"/>
+      <use xlink:href="#spark" transform="translate(303 21) scale(.75)"/>
+      <use xlink:href="#spark" transform="translate(208 58) scale(.5)"/>
+    </g>
+    <path fill="url(#city)" d="M0 55h320v26H0z"/>
+    <path fill="#111125" d="M0 70h63v3h8v5h21v3h21v-3h9v2h71v-2h21v3h23v-4h12v-5h10v-2h61v18H0z"/>
+    <path fill="#50405f" d="M0 70h63v1H0zm259 0h61v1h-61zM8 82h47v1H8zm258 0h46v1h-46z"/>
+    <g transform="translate(11 25)" style="--light:#fff5d5;--base:#e4d7bd;--shade:#9c8ea2">
+      <use xlink:href="#terminal"/>
+      <g fill="#88f5cb" id="eyes"><path d="M23 13h3v6h-3zm12 0h3v6h-3z"/></g>
+      <path fill="#88f5cb" d="M28 20h1v1h3v-1h1v2h-5z"/>
+      <path fill="#eb8f8e" d="M20 20h4v1h-4zm17 0h3v1h-3z"/>
+    </g>
+    <g transform="translate(309 25) scale(-1 1)" style="--light:#ffd583;--base:#ff955b;--shade:#b25252">
+      <use xlink:href="#terminal"/>
+      <path fill="#ffd583" d="M22 16h1v-2h2v-1h2v1h2v2h1v2h-2v-1h-1v-1h-2v1h-1v1h-2zm10 0h1v-2h2v-1h2v1h2v2h1v2h-2v-1h-1v-1h-2v1h-1v1h-2zm-4 4h6v1h-1v2h-4v-2h-1z"/>
+    </g>
+    <g transform="translate(69 33) scale(2)">
+      <use xlink:href="#word" y="1.5" fill="#161127"/>
+      <use xlink:href="#word" y=".8" fill="#99707e"/>
+      <use xlink:href="#word" fill="#fff1cf"/>
+      <path fill="#ff965c" d="M53 4h5v2h-5z"/>
+    </g>
+    <path fill="none" stroke="#87edcf" stroke-dasharray="2 2" d="M49 20.5H263"/>
+    <path fill="#87edcf" d="M257 17h2v1h2v1h2v1h2v1h-2v1h-2v1h-2v1h-2v-2h2v-3h-2z"/>
+    <path fill="none" stroke="#ffad70" stroke-dasharray="2 2" d="M255 64.5H66"/>
+    <path fill="#ffad70" d="M71 61h-2v1h-2v1h-2v1h-2v1h2v1h2v1h2v1h2v-2h-2v-3h2z"/>
+    <g id="brief">
+      <path fill="#1b1933" d="M151 15h18v11h-18z"/>
+      <path fill="#88f3ce" d="M153 16h14v9h-14z"/>
+      <path fill="#257575" d="M153 17h2v1h2v1h2v1h2v-1h2v-1h2v-1h2v1h-1v1h-2v1h-2v1h-1v1h-2v-1h-1v-1h-2v-1h-2v-1h-1z"/>
+    </g>
+    <g id="diff">
+      <path fill="#271d43" d="M152 58h16v13h-16z"/>
+      <path fill="#ff9c79" d="M154 61h3v1h-3zm5 0h7v1h-7z"/>
+      <path fill="#90efc6" d="M154 66h1v-1h1v1h1v1h-1v1h-1v-1h-1zm5 0h7v1h-7z"/>
+    </g>
+  </g>
+  <g font-family="ui-monospace,monospace" font-weight="bold" font-size="6.4" letter-spacing="1" text-anchor="middle">
+    <text x="160" y="12" fill="#90f1cf">BRIEF</text>
+    <text x="160" y="78" fill="#ffc28a">DIFF</text>
+  </g>
+</svg>
