@@ -206,6 +206,15 @@ different: it exits 127 **with** `status: "claude_unavailable"`.
   artifact/tree inspection.
 - **Host `SIGKILL`:** the relay cannot catch its own SIGKILL. If the child reports SIGKILL, investigate
   host memory or supervisor deadlines.
+- **Edits refused, or the child reports permission mode `default` although the relay asked for
+  `acceptEdits`:** the relay was started from a session the Claude desktop app (Remote Control)
+  launched. Children of that session inherit a host hold (`CLAUDE_CODE_BRIDGE_CHILD_HELD_TO_AUTO=1`
+  in the child environment) that keeps them in `default` mode, where nobody can answer a permission
+  prompt, so `Edit`/`Write` are refused and the implementer falls back to shell workarounds. Check
+  `permissionMode` in `events.jsonl`'s `init` event and in the relay summary. Do not work around the
+  hold with `--dangerously-skip-permissions`; start the relay from a terminal, or from a service
+  outside the app (a launchd agent or systemd unit), where `acceptEdits` is honored. Tracked
+  upstream as anthropics/claude-code#88840.
 - **Empty `finalMessage`:** inspect the raw events and diff. Require a closing report in the next brief.
 
 Never clean, reset, or switch branches before inspecting partial work, staged changes, and untracked
