@@ -405,6 +405,22 @@ const emptyEffortRun = spawnSync(process.execPath,
   [h.relayPath("codex"), "--brief", h.briefPath, "--effort", ""],
   { env: h.baseEnv, encoding: "utf8" });
 h.check("codex effort: an empty value is rejected", emptyEffortRun.status === 2);
+// ---- codex event-stream errors: a usage limit is reported, not left as a bare "failed" ----
+for (const [mode, limitReached, text] of [
+  ["codex-usage-limit", true, /usage limit/],
+  ["codex-turn-failed", false, /model crashed/],
+]) {
+  const outDir = join(h.scratch, `out-${mode}`);
+  const run = spawnSync(process.execPath,
+    [h.relayPath("codex"), "--brief", h.briefPath, "--cd", h.freshRepo(`work-${mode}`), "--out-dir", outDir],
+    { env: { ...h.baseEnv, SMOKE_MODE: mode }, encoding: "utf8" });
+  const result = existsSync(join(outDir, "result.json")) ? h.result(outDir) : null;
+  h.check(`codex ${mode}: the run fails and result.json carries the reported error`,
+    run.status === 1 && result?.status === "failed" && text.test(result.error ?? ""));
+  h.check(`codex ${mode}: limitReached is ${limitReached}`,
+    (result?.limitReached ?? false) === limitReached);
+  h.check(`codex ${mode}: the summary prints the error`, text.test(run.stdout));
+}
 // ---- codex stderr: the full log survives a transcript longer than the tail ----
 const floodOutDir = join(h.scratch, "out-stderr-flood-codex");
 const floodRun = spawnSync(process.execPath,
