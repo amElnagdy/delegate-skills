@@ -128,7 +128,7 @@ The normal profile is deliberately explicit:
   skills, commands, and Claude's Agent tool are unavailable to the child. Project `CLAUDE.md`, hooks,
   normal authentication, session persistence, and other local settings still load.
 - String rules deny common direct shell forms of `git commit`, `git push`, and nested `claude`, plus
-  any command containing `claude-delegate`. Aliases, scripts, and wrappers can bypass them, so they
+  any command containing `claude-delegate` or a `*-delegate/scripts/relay.mjs` path. Aliases, scripts, and wrappers can bypass them, so they
   are only a speed bump; the brief's no-commit instruction and orchestrator review remain the boundary.
 
 Native Windows does not support Claude's shell sandbox. The relay restricts the tool surface and

@@ -15,7 +15,8 @@
  *
  * The relay never commits. Its write-capable profiles use string rules to deny
  * common direct forms of `git commit`, `git push`, and nested `claude`, plus
- * any command containing `claude-delegate`. Aliases, scripts, and wrappers can
+ * any command containing `claude-delegate` or a `*-delegate/scripts/relay.mjs`
+ * path. Aliases, scripts, and wrappers can
  * bypass those speed bumps; the brief's no-commit instruction and orchestrator
  * review remain the boundary. The orchestrator re-runs the project gates and
  * lands the work.
@@ -534,6 +535,10 @@ function profileSettings(opts) {
             `${shell}(git * push)`,
             `${shell}(claude *)`,
             `${shell}(*claude-delegate*)`,
+            // The substring rule above only covers this skill's own directory. A
+            // sibling relay (codex-delegate, opencode-delegate, ...) is just as much
+            // a nested delegation, so deny every delegate relay script path.
+            `${shell}(*-delegate/scripts/relay.mjs*)`,
           ],
     },
     ...(shellSandboxEnabled
