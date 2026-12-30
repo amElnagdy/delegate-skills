@@ -9,7 +9,7 @@
 <p align="center">
   <a href="#quickstart">Quickstart</a> ·
   <a href="#the-missing-cent">Try a bug fix</a> ·
-  <a href="#choose-an-implementer">22 CLIs</a> ·
+  <a href="#choose-an-implementer">23 CLIs</a> ·
   <a href="#set-up-a-fleet">Fleet setup</a> ·
   <a href="#permissions-and-trust">Permissions</a>
 </p>
@@ -205,6 +205,7 @@ Pick the CLI you want to do the work. Each guide includes setup instructions and
 [Oh My Pi](skills/omp-delegate/SKILL.md) ·
 [OpenAI Codex](skills/codex-delegate/SKILL.md) ·
 [OpenCode](skills/opencode-delegate/SKILL.md) ·
+[Perplexity](skills/perplexity-delegate/SKILL.md) ·
 [Pi](skills/pi-delegate/SKILL.md) ·
 [Qoder CLI](skills/qoder-delegate/SKILL.md) ·
 [TRAE CLI](skills/trae-delegate/SKILL.md) ·
@@ -236,6 +237,7 @@ the skill's `relay.mjs`. Read the [permission limits](#permissions-and-trust) be
 | Oh My Pi<br>[`omp-delegate`](skills/omp-delegate/SKILL.md) | Uses `--yolo`. Project extensions, skills, and rules are off by default.<br>`--read-only` limits tools to `read,grep,glob`.<br>Resume with `--session <id>` or `--resume-last`. |
 | OpenAI Codex<br>[`codex-delegate`](skills/codex-delegate/SKILL.md) | Starts a session in the `workspace-write` sandbox.<br>`--read-only` selects the read-only sandbox.<br>Resume with `--session <id>` or `--resume-last`. |
 | OpenCode<br>[`opencode-delegate`](skills/opencode-delegate/SKILL.md) | Uses the `build` agent with `--auto`. Supply a model for a fresh run.<br>`--read-only` uses the `plan` agent without `--auto`.<br>Resume with `--session <id>` or `--resume-last`. |
+| Perplexity<br>[`perplexity-delegate`](skills/perplexity-delegate/SKILL.md) | Runs tools on this device (`--device here`) and declines approval prompts (`--on-interaction deny`). No per-dispatch sandbox.<br>No read-only option.<br>Resume with `--session <id>` or `--resume-last`. |
 | Pi<br>[`pi-delegate`](skills/pi-delegate/SKILL.md) | Has full local tools. Project trust is opt-in.<br>`--read-only` limits tools to `read,grep,find,ls`.<br>Resume with `--session <id>` or `--resume-last`. |
 | Qoder CLI<br>[`qoder-delegate`](skills/qoder-delegate/SKILL.md) | Uses `auto` permission mode.<br>`--permission-mode plan`.<br>Resume with `--resume <id>` or `--resume-last`. |
 | TRAE CLI<br>[`trae-delegate`](skills/trae-delegate/SKILL.md) | Starts a session in the `workspace-write` sandbox.<br>`--read-only` selects the read-only sandbox.<br>Resume with `--session <id>` or `--resume-last`. |
@@ -303,7 +305,7 @@ and commit history before you land a change.
 
 ### When can a read-only run still edit files?
 
-CodeNeter, Kimi Code, and Warp Agent CLI have no read-only option. Antigravity's Edit tool
+CodeNeter, Kimi Code, Perplexity, and Warp Agent CLI have no read-only option. Antigravity's Edit tool
 can still write, MiniMax Code relies on instructions, and Devin's local rules can preapprove
 writes. Grok's enforcement depends on the installed CLI, platform, and workspace path.
 
@@ -361,6 +363,11 @@ launch methods listed here.
   the echo provider. The upstream launcher targets macOS and Linux. No Linux run recorded.
 - `omp-delegate` has contract coverage only, including a compiled fake on Windows.
 - `opencode-delegate` has contract coverage only, including stall detection.
+- `perplexity-delegate` on Windows, `perplexity` 2026.12.30.1798646418+3d754ba. Runs covered
+  edits with `--model light`, stdin brief delivery, session resume (`--session <id>`),
+  unreachable-API failure reporting (exit 7), and `delegate-setup` discovery (account status and
+  model catalog). `--resume-last`, `--lane`, exit 5/9/124 paths, and macOS/Linux have contract
+  coverage only.
 - `pi-delegate` on macOS. A read-only run covered stdin delivery, provider and model selection,
   and session capture. A contributor reported edits and both resume options.
 - `qoder-delegate` on macOS, `qodercli` 1.0.47. A contributor reported an edit with `accept_edits`,

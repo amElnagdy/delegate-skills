@@ -302,7 +302,7 @@ function validateDialValue(implementer, field, value, laneName, label) {
       return `${label}: lane ${laneName}.effort must be one of: ${MUSE_EFFORT.join(", ")}`;
     }
     if (
-      (implementer === "codex" || implementer === "grok" || implementer === "commandcode" || implementer === "mcode" || implementer === "codeneter") &&
+      (implementer === "codex" || implementer === "grok" || implementer === "commandcode" || implementer === "mcode" || implementer === "codeneter" || implementer === "perplexity") &&
       !/^[a-z][a-z0-9-]*$/i.test(value)
     ) {
       return `${label}: lane ${laneName}.effort must be a bare token`;
@@ -374,6 +374,9 @@ function validateModelOrProvider(implementer, field, value, laneName, label) {
     // devin's relay token-validates --model the same way (flag-injection defense;
     // its launch uses no shell on any platform).
     implementer === "devin" ||
+    // perplexity's relay token-validates --model the same way (flag-injection defense;
+    // its launch uses no shell on any platform).
+    implementer === "perplexity" ||
     // codex (and any other win32 shell:true relay) must not accept cmd metacharacters in -m.
     implementer === "codex" ||
     IMPLEMENTER_BY_KEY[implementer]?.winShell

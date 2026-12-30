@@ -30,7 +30,7 @@
  *     missMeansFalse?: boolean,
  *   },
  *   modelProbe: null
- *     | { args: string[], format: "lines"|"cursor"|"grok"|"table"|"commandcode"|"trae" }
+ *     | { args: string[], format: "lines"|"cursor"|"grok"|"table"|"commandcode"|"trae"|"perplexity" }
  *     | { envDir: string, homeSubdir: string, file: string, format: "codex-cache" }
  *     | { static: readonly string[] },
  *   usageProbe: null | {
@@ -493,6 +493,25 @@ export const IMPLEMENTERS = Object.freeze([
     usageProbe: null,
     supports: ["model", "permissionMode", "sandbox", "timeout", "readOnly"],
     winShell: true,
+  },
+  {
+    key: "perplexity",
+    skill: "perplexity-delegate",
+    binary: "perplexity",
+    versionArgs: ["--version"],
+    // `perplexity account status --json` works locally without network and prints
+    // {"signed_in": true|false, ...}.
+    authProbe: { args: ["account", "status", "--json"], jsonField: "signed_in" },
+    // `perplexity computer models --json` returns {"modes":[{"mode":...}],
+    // "models":[{"model":...,"speeds":[{"model":...}]}]}. Needs sign-in and network,
+    // and fails cleanly to status "failed" when unreachable.
+    modelProbe: { args: ["computer", "models", "--json"], format: "perplexity" },
+    // Sessions live server-side in Perplexity Computer, so there is no local per-session store.
+    usageProbe: null,
+    // No sandbox or readOnly dial: `perplexity computer exec` has no per-dispatch read-only
+    // mode, and device sandboxing is configured on the device connection rather than per exec.
+    supports: ["model", "effort", "timeout"],
+    winShell: false,
   },
 ]);
 

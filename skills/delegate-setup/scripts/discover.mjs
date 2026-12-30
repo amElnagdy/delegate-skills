@@ -303,6 +303,29 @@ function parseModelLines(raw, format) {
       return failedModels();
     }
   }
+  if (format === "perplexity") {
+    // `perplexity computer models --json` prints modes and models (each with optional
+    // speed-variant model ids) in one JSON object.
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || (!Array.isArray(parsed.modes) && !Array.isArray(parsed.models))) {
+        return failedModels();
+      }
+      const ids = [];
+      for (const entry of parsed.modes || []) {
+        if (typeof entry?.mode === "string" && entry.mode) ids.push(entry.mode);
+      }
+      for (const entry of parsed.models || []) {
+        if (typeof entry?.model === "string" && entry.model) ids.push(entry.model);
+        for (const speed of entry?.speeds || []) {
+          if (typeof speed?.model === "string" && speed.model) ids.push(speed.model);
+        }
+      }
+      return modelResult(ids);
+    } catch {
+      return failedModels();
+    }
+  }
   const lines = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   let identifiers;
   if (format === "cursor") {

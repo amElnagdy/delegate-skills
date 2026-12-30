@@ -216,6 +216,69 @@ class FakeCli {
       Console.Error.Write("fatal: last diagnostic\n");
       return 7;
     }
+    if (mode == "" && args.Length >= 2 && ((args[0] == "account" && args[1] == "status") || (args[0] == "computer" && args[1] == "models"))) {
+      return 1;
+    }
+    if (mode == "perplexity-success" || mode == "perplexity-no-turn-completed" || mode == "perplexity-turn-failed" || mode == "perplexity-exit-9" || mode == "perplexity-exit-5" || mode == "perplexity-exit-124" || mode == "perplexity-chunked") {
+      string brief = Console.In.ReadToEnd();
+      string argsFile = Environment.GetEnvironmentVariable("SMOKE_ARGS_FILE");
+      if (!String.IsNullOrEmpty(argsFile)) {
+        var payload = new System.Text.StringBuilder();
+        payload.Append("{\"args\":[");
+        for (int i = 0; i < args.Length; i++) {
+          if (i > 0) payload.Append(",");
+          payload.Append(JsonString(args[i]));
+        }
+        payload.Append("],\"brief\":");
+        payload.Append(JsonString(brief));
+        payload.Append(",\"cwd\":");
+        payload.Append(JsonString(Directory.GetCurrentDirectory()));
+        payload.Append("}");
+        File.WriteAllText(argsFile, payload.ToString());
+      }
+      var stdout = Console.OpenStandardOutput();
+      Action<string> writeUtf8Line = (line) => {
+        var bytes = System.Text.Encoding.UTF8.GetBytes(line + "\n");
+        stdout.Write(bytes, 0, bytes.Length);
+        stdout.Flush();
+      };
+      if (mode == "perplexity-exit-9") {
+        writeUtf8Line("{\"schema_version\":1,\"seq\":1,\"type\":\"error\",\"error\":\"out of computer credits\",\"code\":\"out_of_credits\"}");
+        return 9;
+      }
+      var resumed = Array.IndexOf(args, "--resume") >= 0 ? "true" : "false";
+      writeUtf8Line("{\"schema_version\":1,\"seq\":1,\"type\":\"session.started\",\"thread_id\":\"pplx-session-1\",\"web_url\":\"https://www.perplexity.ai/computer/tasks/pplx-session-1\",\"resumed\":" + resumed + ",\"target\":\"here\",\"working_directory\":" + JsonString(Directory.GetCurrentDirectory()) + "}");
+      writeUtf8Line("{\"schema_version\":1,\"seq\":2,\"type\":\"turn.started\",\"turn_key\":\"turn-1\"}");
+      if (mode == "perplexity-exit-5") {
+        writeUtf8Line("{\"schema_version\":1,\"seq\":3,\"type\":\"turn.awaiting_reply\",\"turn_key\":\"turn-1\",\"status\":\"awaiting_reply\"}");
+        writeUtf8Line("{\"schema_version\":1,\"seq\":4,\"type\":\"error\",\"error\":\"session asked a question\",\"code\":\"interaction_required\"}");
+        return 5;
+      }
+      if (mode == "perplexity-exit-124") {
+        writeUtf8Line("{\"schema_version\":1,\"seq\":3,\"type\":\"error\",\"error\":\"timed out\",\"code\":\"timeout\"}");
+        return 124;
+      }
+      if (mode == "perplexity-turn-failed") {
+        writeUtf8Line("{\"schema_version\":1,\"seq\":3,\"type\":\"turn.failed\",\"turn_key\":\"turn-1\",\"status\":\"failed\",\"error\":{\"code\":\"execution_failed\",\"message\":\"fake turn failure\"}}");
+        return 1;
+      }
+      if (mode == "perplexity-chunked") {
+        var msg = "{\"schema_version\":1,\"seq\":3,\"type\":\"item.completed\",\"turn_key\":\"turn-1\",\"item\":{\"id\":\"turn-1/answer\",\"kind\":\"answer_markdown\",\"markdown\":\"caf\u00e9 \u2014 done \u2705\"}}\n";
+        var bytes = System.Text.Encoding.UTF8.GetBytes(msg);
+        for (int i = 0; i < bytes.Length; i++) {
+          stdout.Write(bytes, i, 1);
+          stdout.Flush();
+        }
+        writeUtf8Line("{\"schema_version\":1,\"seq\":4,\"type\":\"turn.completed\",\"turn_key\":\"turn-1\",\"status\":\"completed\",\"privacy_state\":\"NONE\"}");
+        return 0;
+      }
+      writeUtf8Line("{\"schema_version\":1,\"seq\":3,\"type\":\"item.completed\",\"turn_key\":\"turn-1\",\"item\":{\"id\":\"turn-1/answer\",\"kind\":\"answer_markdown\",\"markdown\":\"fake perplexity completed\"}}");
+      if (mode == "perplexity-no-turn-completed") {
+        return 0;
+      }
+      writeUtf8Line("{\"schema_version\":1,\"seq\":4,\"type\":\"turn.completed\",\"turn_key\":\"turn-1\",\"status\":\"completed\",\"privacy_state\":\"NONE\"}");
+      return 0;
+    }
     if (mode == "orphan-holds-stdio") {
       var logAt = Array.IndexOf(args, "--log-file");
       if (logAt >= 0) File.WriteAllText(args[logAt + 1], "fake agy log\n");
