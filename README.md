@@ -3,6 +3,10 @@
 <p align="center"><strong>One coding agent writes the patch. The other reviews it.</strong></p>
 
 <p align="center">
+  <a href="https://www.skills.sh/amElnagdy/delegate-skills"><img src="https://www.skills.sh/b/amElnagdy/delegate-skills?label=skills.sh%20installs&amp;style=for-the-badge&amp;labelColor=211d39&amp;color=88f3ce" alt="Install count on skills.sh"></a>
+</p>
+
+<p align="center">
   <a href="#quickstart">Quickstart</a> ·
   <a href="#the-missing-cent">Try a bug fix</a> ·
   <a href="#choose-an-implementer">22 CLIs</a> ·
