@@ -96,7 +96,9 @@ the relay drops the lane's `model` and `effort` dials automatically while keepin
    writes, re-run the project's gates yourself, and commit yourself.
 4. **Rework via delta brief** — if review turns up issues, follow up in the same session with
    `--session <sessionId>` (from `result.json`) or `--resume-last` (most recent session in `--cd`).
-   Send only the delta, not the full brief.
+   Send only the delta, not the full brief, and pass the session's actual repository as `--cd` (the
+   relay rejects reported device/folder mismatches and leaves `workdir`/`touchedFiles` unverified
+   when Perplexity omits placement on `--resume`, so check `git status` directly in the target repo).
 5. **Multi-task queues** — see [references/multi-task-queues.md](references/multi-task-queues.md).
    Dispatch one task at a time in one working tree; land each verified change before starting the
    next.

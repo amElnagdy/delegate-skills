@@ -50,9 +50,14 @@
  *
  * Result: written atomically to <out-dir>/result.json and summarized on stdout —
  *   status, exitCode, signal, perplexityVersion, sessionId, sessionUrl,
- *   turnStatus, errorCode, finalMessage, touchedFiles (git porcelain, null if
- *   git can't report), and paths to brief.txt, final.txt, events.jsonl, and
- *   stderr.txt.
+ *   turnStatus, errorCode, workdir, requestedWorkdir, placementVerified,
+ *   sessionTarget, sessionTargetName, sessionDeviceId, finalMessage,
+ *   touchedFiles (git porcelain for the confirmed local tree, null if git can't
+ *   report or session placement is remote/unverified), and paths to brief.txt,
+ *   final.txt, events.jsonl, and stderr.txt. If `session.started` reports a
+ *   different device or working directory than `--cd` (or an unverified resumed
+ *   session emits diff paths outside `--cd`), the relay fails closed and reports
+ *   the actual location instead of attributing changes to `--cd`.
  *
  * Exit codes: a pre-run usage error (bad/missing args, empty brief, invalid
  * --cd, unsafe --out-dir) exits 2 before any run and writes no result file; a
@@ -78,7 +83,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { constants, tmpdir } from "node:os";
 import { randomBytes } from "node:crypto";
@@ -456,6 +461,152 @@ function buildArgv(opts) {
   return argv;
 }
 
+function isForeignAbsolutePath(value) {
+  if (typeof value !== "string" || !value) return false;
+  if (process.platform === "win32") return value.startsWith("/") && !value.startsWith("//");
+  return /^[A-Za-z]:[\\/]/.test(value) || value.startsWith("\\\\");
+}
+
+function isAbsoluteAnyPlatform(value) {
+  if (typeof value !== "string" || !value) return false;
+  return isAbsolute(value) || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith("\\\\") || value.startsWith("/");
+}
+
+function normalizeDirPath(dir) {
+  const absolute = resolve(dir);
+  let real = absolute;
+  try { real = realpathSync.native(absolute); } catch { /* directory may not exist on this device */ }
+  return process.platform === "win32" ? asciiFold(real) : real;
+}
+
+function sameDirectory(left, right) {
+  if (!left || !right) return false;
+  if (isForeignAbsolutePath(left) || isForeignAbsolutePath(right)) return false;
+  return normalizeDirPath(left) === normalizeDirPath(right);
+}
+
+function isPathInsideDir(filePath, dir) {
+  if (!filePath || !dir || !isAbsoluteAnyPlatform(filePath)) return true;
+  if (isForeignAbsolutePath(filePath)) return false;
+  const normDir = normalizeDirPath(dir);
+  const absFile = resolve(filePath);
+  let realFile = absFile;
+  try {
+    realFile = realpathSync.native(absFile);
+  } catch {
+    try {
+      const parent = realpathSync.native(dirname(absFile));
+      realFile = join(parent, basename(absFile));
+    } catch { /* fall back to resolved path */ }
+  }
+  const normFile = process.platform === "win32" ? asciiFold(realFile) : realFile;
+  const rel = relative(normDir, normFile);
+  return rel === "" || (rel !== ".." && !rel.startsWith("..\\") && !rel.startsWith("../") && !isAbsolute(rel));
+}
+
+function evaluatePlacement(opts, state) {
+  const {
+    resuming,
+    sessionStarted,
+    sessionTarget,
+    sessionTargetName,
+    sessionDeviceId,
+    sessionWorkdir,
+    diffPaths,
+  } = state;
+  const outsideDiffPaths = diffPaths.filter((path) => !isPathInsideDir(path, opts.cd));
+  const base = {
+    requestedWorkdir: opts.cd,
+    sessionTarget,
+    sessionTargetName,
+    sessionDeviceId,
+    ...(outsideDiffPaths.length ? { outsideDiffPaths } : {}),
+  };
+
+  // A session on Cloud or another connected device did not run in local --cd.
+  if (sessionTarget !== null && sessionTarget !== "here") {
+    const targetLabel = sessionTargetName ? `${sessionTarget} (${sessionTargetName})` : sessionTarget;
+    const where = sessionWorkdir ? ` in "${sessionWorkdir}"` : "";
+    return {
+      ...base,
+      workdir: sessionWorkdir,
+      placementVerified: false,
+      mismatch: `session ran on target "${targetLabel}"${where}, not on this device at --cd "${opts.cd}" — inspect the session link or target device directly`,
+      touchedFilesDir: null,
+    };
+  }
+
+  // A session whose reported working directory differs from --cd ran in another tree.
+  if (sessionWorkdir !== null && !sameDirectory(sessionWorkdir, opts.cd)) {
+    const canInspectActual = sessionTarget === "here" && !isForeignAbsolutePath(sessionWorkdir) && existsSync(sessionWorkdir);
+    return {
+      ...base,
+      workdir: sessionWorkdir,
+      placementVerified: false,
+      mismatch: `session ran in "${sessionWorkdir}", not --cd "${opts.cd}" — inspect "${sessionWorkdir}" before continuing`,
+      touchedFilesDir: canInspectActual ? sessionWorkdir : null,
+    };
+  }
+
+  // Both this device ("here") and a matching working directory were confirmed.
+  if (sessionTarget === "here" && sessionWorkdir !== null) {
+    return {
+      ...base,
+      workdir: opts.cd,
+      placementVerified: true,
+      mismatch: null,
+      touchedFilesDir: opts.cd,
+    };
+  }
+
+  // Fresh runs pass `--device here -C <cd>` explicitly; a session.started event that fails to
+  // confirm both cannot be attributed to --cd.
+  if (!resuming && sessionStarted) {
+    const actualWorkdir = sessionWorkdir ?? null;
+    const canInspect = sessionTarget === "here" && actualWorkdir !== null && !isForeignAbsolutePath(actualWorkdir) && existsSync(actualWorkdir);
+    return {
+      ...base,
+      workdir: actualWorkdir,
+      placementVerified: false,
+      mismatch: `session.started did not confirm local placement in --cd "${opts.cd}" (target=${sessionTarget ?? "unknown"}, working_directory=${sessionWorkdir ?? "omitted"}) — inspect the session link before trusting the working tree`,
+      touchedFilesDir: canInspect ? actualWorkdir : null,
+    };
+  }
+
+  // `perplexity computer exec --resume` omits `working_directory` and sets `target: null` in
+  // `session.started`. Reject any observed edit outside `--cd`, and otherwise leave `workdir`
+  // and `touchedFiles` unverified rather than attributing `--cd`'s git status to the session.
+  if (resuming) {
+    if (outsideDiffPaths.length > 0) {
+      const sample = outsideDiffPaths.slice(0, 3).join(", ");
+      const extra = outsideDiffPaths.length > 3 ? ` (+${outsideDiffPaths.length - 3} more)` : "";
+      return {
+        ...base,
+        workdir: sessionWorkdir,
+        placementVerified: false,
+        mismatch: `resumed session did not confirm --cd "${opts.cd}" and edited paths outside it (${sample}${extra}) — inspect the actual repository and session link before continuing`,
+        touchedFilesDir: null,
+      };
+    }
+    return {
+      ...base,
+      workdir: sessionWorkdir,
+      placementVerified: false,
+      mismatch: null,
+      touchedFilesDir: null,
+    };
+  }
+
+  // Fresh run ended (failed, timed out, or aborted) before session.started arrived.
+  return {
+    ...base,
+    workdir: opts.cd,
+    placementVerified: false,
+    mismatch: null,
+    touchedFilesDir: opts.cd,
+  };
+}
+
 function prepareRunDir(opts, brief) {
   const startedAt = new Date().toISOString();
   // Keep relay artifacts outside the target repository so touchedFiles reports
@@ -511,6 +662,11 @@ function makeResultWriter(opts, version, run) {
       laneSource: opts.laneSource,
       tool: "perplexity",
       workdir: opts.cd,
+      requestedWorkdir: opts.cd,
+      placementVerified: null,
+      sessionTarget: null,
+      sessionTargetName: null,
+      sessionDeviceId: null,
       model: opts.model,
       effort: opts.effort,
       autonomy: "--device here --on-interaction deny: local tools run on this device and approval prompts are declined (no per-dispatch sandbox, no read-only mode)",
@@ -627,19 +783,63 @@ function dispatchToPerplexity(opts, brief, run, writeResult) {
   child.stdin.on("error", () => {}); // an early exit is reported through "close"
   child.stdin.end(brief);
 
+  const resuming = Boolean(opts.session || opts.resumeLast);
+  let sessionStarted = false;
   let sessionId = null;
   let sessionUrl = null;
+  let sessionTarget = null;
+  let sessionTargetName = null;
+  let sessionDeviceId = null;
+  let sessionWorkdir = null;
   let turnStatus = null;
   let errorCode = null;
   let cliError = null;
+  const diffPaths = [];
+  const seenDiffPaths = new Set();
   const textChunks = [];
   const stderrTail = [];
+
+  const placementFields = () => {
+    const placement = evaluatePlacement(opts, {
+      resuming,
+      sessionStarted,
+      sessionTarget,
+      sessionTargetName,
+      sessionDeviceId,
+      sessionWorkdir,
+      diffPaths,
+    });
+    return {
+      placement,
+      fields: {
+        workdir: placement.workdir,
+        requestedWorkdir: placement.requestedWorkdir,
+        placementVerified: placement.placementVerified,
+        sessionTarget: placement.sessionTarget,
+        sessionTargetName: placement.sessionTargetName,
+        sessionDeviceId: placement.sessionDeviceId,
+        ...(placement.outsideDiffPaths ? { outsideDiffPaths: placement.outsideDiffPaths } : {}),
+        touchedFiles: placement.touchedFilesDir ? gitTouchedFiles(placement.touchedFilesDir) : null,
+      },
+    };
+  };
 
   const scan = makeEventScanner((event) => {
     if (!event || typeof event !== "object") return;
     if (event.type === "session.started") {
+      sessionStarted = true;
       if (typeof event.thread_id === "string" && event.thread_id) sessionId = event.thread_id;
       if (typeof event.web_url === "string" && event.web_url) sessionUrl = event.web_url;
+      if (typeof event.target === "string" && event.target) sessionTarget = event.target;
+      if (typeof event.target_name === "string" && event.target_name) sessionTargetName = event.target_name;
+      if (typeof event.device_id === "string" && event.device_id) sessionDeviceId = event.device_id;
+      if (typeof event.working_directory === "string" && event.working_directory) sessionWorkdir = event.working_directory;
+    } else if ((event.type === "item.completed" || event.type === "item.started") && event.item?.kind === "diff") {
+      const path = typeof event.item.path === "string" ? event.item.path.trim() : "";
+      if (path && !seenDiffPaths.has(path)) {
+        seenDiffPaths.add(path);
+        diffPaths.push(path);
+      }
     } else if (event.type === "item.completed" && event.item?.kind === "answer_markdown") {
       const text = String(event.item.markdown ?? "");
       if (text) textChunks.push(text);
@@ -732,6 +932,7 @@ function dispatchToPerplexity(opts, brief, run, writeResult) {
         scan(stdoutDecoder.end());
         recordStderr(stderrDecoder.end());
         const final = persistFinal();
+        const { fields: placed } = placementFields();
         const abortedFields = {
           status: "aborted",
           exitCode: 128 + (constants.signals[sig] || 15),
@@ -741,7 +942,7 @@ function dispatchToPerplexity(opts, brief, run, writeResult) {
           turnStatus,
           errorCode,
           finalMessage: final.text,
-          touchedFiles: gitTouchedFiles(opts.cd),
+          ...placed,
           stderrTail: stderrTail.slice(-20),
           error: final.error || `the relay was killed by ${sig}; perplexity was terminated with it — inspect the working tree before re-dispatching`,
         };
@@ -751,7 +952,8 @@ function dispatchToPerplexity(opts, brief, run, writeResult) {
           killChild(child, "SIGKILL");
           // the child may flush files during the grace window; refresh the snapshot so the
           // artifact matches the tree the orchestrator will actually find
-          writeResult({ ...abortedFields, touchedFiles: gitTouchedFiles(opts.cd) });
+          const { fields: refreshed } = placementFields();
+          writeResult({ ...abortedFields, ...refreshed });
           process.exit(result.exitCode);
         }, 2000);
       } catch (error) {
@@ -785,6 +987,7 @@ function dispatchToPerplexity(opts, brief, run, writeResult) {
     scan(stdoutDecoder.end());
     recordStderr(stderrDecoder.end());
     const final = persistFinal();
+    const { fields: placed } = placementFields();
     const result = writeResult({
       status: "failed",
       exitCode: 1,
@@ -794,7 +997,7 @@ function dispatchToPerplexity(opts, brief, run, writeResult) {
       turnStatus,
       errorCode,
       finalMessage: final.text,
-      touchedFiles: gitTouchedFiles(opts.cd),
+      ...placed,
       stderrTail: stderrTail.slice(-20),
       error: final.error || String(err && err.message ? err.message : err),
     });
@@ -812,16 +1015,18 @@ function dispatchToPerplexity(opts, brief, run, writeResult) {
     scan(stdoutDecoder.end());
     recordStderr(stderrDecoder.end());
     const final = persistFinal();
+    const { placement, fields: placed } = placementFields();
     // A timed-out run is failed even if perplexity handles SIGTERM by exiting 0 -
     // orchestrators key off status and the relay exit code.
     const timedOut = watchdogFired || code === 124;
     // A parsed turn.completed event with status "completed" and no error event proves
-    // the turn finished cleanly; exit 0 with a cut stream or error event fails closed.
+    // the turn finished cleanly; exit 0 with a cut stream, error event, or placement
+    // mismatch fails closed.
     const turnOk = turnStatus === "completed" && !cliError;
-    const succeeded = code === 0 && turnOk && !timedOut && final.error === null;
+    const succeeded = code === 0 && turnOk && !timedOut && final.error === null && placement.mismatch === null;
     const mapped = code ?? (constants.signals[signal] ? 128 + constants.signals[signal] : 1);
     const exitCode = succeeded ? 0 : timedOut ? 124 : mapped === 0 ? 1 : mapped;
-    const failureReason = final.error
+    const baseReason = final.error
       ? final.error
       : watchdogFired
         ? `perplexity did not finish within --timeout ${opts.timeout}; killed by the relay watchdog`
@@ -834,6 +1039,9 @@ function dispatchToPerplexity(opts, brief, run, writeResult) {
                 ? `perplexity exited 0 with turn status "${turnStatus}" instead of "completed"`
                 : "perplexity exited 0 without a turn.completed event"
               : null;
+    const failureReason = baseReason && placement.mismatch
+      ? `${baseReason}; ${placement.mismatch}`
+      : baseReason || placement.mismatch;
     const result = writeResult({
       status: succeeded ? "completed" : timedOut ? "timeout" : "failed",
       exitCode,
@@ -843,7 +1051,7 @@ function dispatchToPerplexity(opts, brief, run, writeResult) {
       turnStatus,
       errorCode,
       finalMessage: final.text,
-      touchedFiles: gitTouchedFiles(opts.cd),
+      ...placed,
       ...(succeeded ? {} : { stderrTail: stderrTail.slice(-20) }),
       ...(failureReason ? { error: failureReason } : {}),
     });
@@ -895,12 +1103,29 @@ function printSummary(result, resultPath) {
   if (result.signal === "SIGTERM" && result.status === "failed") lines.push("hint: something outside the relay terminated perplexity (a supervisor, the session ending, or a manual kill) — when the relay itself does the killing it reports status \"timeout\" or \"aborted\" instead; inspect the working tree before re-dispatching.");
   lines.push(`autonomy: ${result.autonomy}`);
   if (result.resumed) lines.push(result.session ? `mode: resumed session ${result.session}` : "mode: resumed last session in --cd");
+  if (result.sessionTarget && result.sessionTarget !== "here") {
+    const targetLabel = result.sessionTargetName
+      ? `${result.sessionTarget} (${result.sessionTargetName})`
+      : result.sessionTarget;
+    lines.push(`location: ${targetLabel}${result.workdir ? ` · ${result.workdir}` : ""} (requested --cd: ${result.requestedWorkdir})`);
+  } else if (result.workdir && result.requestedWorkdir && !sameDirectory(result.workdir, result.requestedWorkdir)) {
+    lines.push(`workdir: ${result.workdir} (requested --cd: ${result.requestedWorkdir})`);
+  } else if (result.placementVerified === false && result.resumed && result.requestedWorkdir) {
+    lines.push(`workdir: ${result.workdir ?? "unverified"} (requested --cd: ${result.requestedWorkdir}; Perplexity did not confirm session device/folder on resume)`);
+  }
+  if (result.outsideDiffPaths && result.outsideDiffPaths.length) {
+    lines.push(`edits reported outside --cd: ${result.outsideDiffPaths.slice(0, 10).join(", ")}${result.outsideDiffPaths.length > 10 ? ` (+${result.outsideDiffPaths.length - 10} more)` : ""}`);
+  }
   if (result.sessionId) lines.push(`session id (follow up with: --session ${result.sessionId})`);
   if (result.sessionUrl) lines.push(`session link: ${result.sessionUrl}`);
   if (result.status === "timeout" || result.status === "aborted") lines.push("check the session on the web: it may still be running in Perplexity's cloud");
   const touched = result.touchedFiles;
   if (touched === null) {
-    lines.push("touched files: git unavailable — inspect the working tree directly");
+    if (result.placementVerified === false && (result.resumed || (result.sessionTarget && result.sessionTarget !== "here"))) {
+      lines.push("touched files: unverified — inspect git status in the session's actual working tree and check session link");
+    } else {
+      lines.push("touched files: git unavailable — inspect the working tree directly");
+    }
   } else {
     lines.push(`touched files: ${touched.length}`);
     for (const file of touched.slice(0, 40)) lines.push(`  ${file}`);

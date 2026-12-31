@@ -246,9 +246,29 @@ class FakeCli {
         writeUtf8Line("{\"schema_version\":1,\"seq\":1,\"type\":\"error\",\"error\":\"out of computer credits\",\"code\":\"out_of_credits\"}");
         return 9;
       }
-      var resumed = Array.IndexOf(args, "--resume") >= 0 ? "true" : "false";
-      writeUtf8Line("{\"schema_version\":1,\"seq\":1,\"type\":\"session.started\",\"thread_id\":\"pplx-session-1\",\"web_url\":\"https://www.perplexity.ai/computer/tasks/pplx-session-1\",\"resumed\":" + resumed + ",\"target\":\"here\",\"working_directory\":" + JsonString(Directory.GetCurrentDirectory()) + "}");
+      bool resumedBool = Array.IndexOf(args, "--resume") >= 0;
+      var resumed = resumedBool ? "true" : "false";
+      var envTarget = Environment.GetEnvironmentVariable("SMOKE_PPLX_TARGET");
+      string target = envTarget == "null" ? null : (envTarget != null ? envTarget : (resumedBool ? null : "here"));
+      var targetName = Environment.GetEnvironmentVariable("SMOKE_PPLX_TARGET_NAME");
+      if (String.IsNullOrEmpty(targetName)) targetName = null;
+      var envDeviceId = Environment.GetEnvironmentVariable("SMOKE_PPLX_DEVICE_ID");
+      string deviceId = envDeviceId == "null" ? null : (envDeviceId != null ? envDeviceId : (resumedBool ? null : "device-fake-1"));
+      var envWorkdir = Environment.GetEnvironmentVariable("SMOKE_PPLX_WORKDIR");
+      string workdirField = "";
+      if (envWorkdir == "__OMIT__") {
+        workdirField = "";
+      } else if (envWorkdir != null) {
+        workdirField = ",\"working_directory\":" + JsonString(envWorkdir);
+      } else if (!resumedBool) {
+        workdirField = ",\"working_directory\":" + JsonString(Directory.GetCurrentDirectory());
+      }
+      writeUtf8Line("{\"schema_version\":1,\"seq\":1,\"type\":\"session.started\",\"thread_id\":\"pplx-session-1\",\"web_url\":\"https://www.perplexity.ai/computer/tasks/pplx-session-1\",\"resumed\":" + resumed + ",\"target\":" + JsonNullable(target) + ",\"target_name\":" + JsonNullable(targetName) + ",\"device_id\":" + JsonNullable(deviceId) + ",\"incognito\":false" + workdirField + "}");
       writeUtf8Line("{\"schema_version\":1,\"seq\":2,\"type\":\"turn.started\",\"turn_key\":\"turn-1\"}");
+      var diffPath = Environment.GetEnvironmentVariable("SMOKE_PPLX_DIFF_PATH");
+      if (!String.IsNullOrEmpty(diffPath)) {
+        writeUtf8Line("{\"schema_version\":1,\"seq\":3,\"type\":\"item.completed\",\"turn_key\":\"turn-1\",\"item\":{\"id\":\"turn-1/diff:fake#0\",\"kind\":\"diff\",\"path\":" + JsonString(diffPath) + ",\"lines\":[{\"kind\":\"add\",\"text\":\"edited\",\"new_line\":1}]}}");
+      }
       if (mode == "perplexity-exit-5") {
         writeUtf8Line("{\"schema_version\":1,\"seq\":3,\"type\":\"turn.awaiting_reply\",\"turn_key\":\"turn-1\",\"status\":\"awaiting_reply\"}");
         writeUtf8Line("{\"schema_version\":1,\"seq\":4,\"type\":\"error\",\"error\":\"session asked a question\",\"code\":\"interaction_required\"}");

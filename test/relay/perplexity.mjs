@@ -62,6 +62,11 @@ export async function runPerplexity(h) {
       value.exitCode === 0 &&
       value.tool === "perplexity" &&
       value.resumed === false &&
+      value.placementVerified === true &&
+      value.workdir === workDir &&
+      value.requestedWorkdir === workDir &&
+      value.sessionTarget === "here" &&
+      value.sessionDeviceId === "device-fake-1" &&
       value.sessionId === "pplx-session-1" &&
       value.sessionUrl === "https://www.perplexity.ai/computer/tasks/pplx-session-1" &&
       value.turnStatus === "completed" &&
@@ -82,17 +87,195 @@ export async function runPerplexity(h) {
     ["session-url", ["--session", "https://www.perplexity.ai/computer/tasks/pplx-session-1"], "https://www.perplexity.ai/computer/tasks/pplx-session-1"],
     ["resume-last", ["--resume-last"], "last"],
   ]) {
-    const { run, captured, value } = dispatch(h, `resume-${label}`, flags);
+    const { run, workDir, captured, value } = dispatch(h, `resume-${label}`, flags);
     const expectedArgs = [
       "computer", "exec", "--json", "--on-interaction", "deny",
       "--timeout", "30m", "--no-save-assets",
       "--resume", expectedResumeTarget, "-",
     ];
-    h.check(`perplexity ${label}: passes --resume without fresh-session flags`,
+    h.check(`perplexity ${label}: passes --resume without fresh-session flags and leaves unreported placement unverified`,
       run.status === 0 &&
       value.status === "completed" &&
       value.resumed === true &&
+      value.placementVerified === false &&
+      value.workdir === null &&
+      value.requestedWorkdir === workDir &&
+      value.touchedFiles === null &&
+      /unverified/.test(run.stdout) &&
       JSON.stringify(captured.args) === JSON.stringify(expectedArgs));
+  }
+
+  // Placement verification on resume and fresh runs: confirm matching local placement,
+  // reject wrong folder/device or out-of-tree diffs, and report actual location instead of --cd.
+  {
+    const outDir = join(h.scratch, "out-resume-verified-perplexity");
+    const workDir = h.freshRepo("work-resume-verified-perplexity");
+    const editedFile = join(workDir, "resumed-edit.txt");
+    const run = spawnSync(process.execPath, [
+      h.relayPath("perplexity"), "--brief", h.briefPath, "--cd", workDir, "--out-dir", outDir,
+      "--session", "pplx-session-1",
+    ], {
+      env: {
+        ...h.baseEnv,
+        SMOKE_MODE: "perplexity-success",
+        SMOKE_PPLX_TARGET: "here",
+        SMOKE_PPLX_WORKDIR: workDir,
+        SMOKE_WRITE_FILE: editedFile,
+      },
+      encoding: "utf8",
+    });
+    const value = existsSync(join(outDir, "result.json")) ? h.result(outDir) : {};
+    h.check("perplexity resume verified: matching target/workdir reports verified workdir and touchedFiles",
+      run.status === 0 &&
+      value.status === "completed" &&
+      value.placementVerified === true &&
+      value.workdir === workDir &&
+      value.requestedWorkdir === workDir &&
+      Array.isArray(value.touchedFiles) &&
+      value.touchedFiles.includes("?? resumed-edit.txt"));
+  }
+  {
+    const repoA = h.freshRepo("work-resume-mismatch-repoA-perplexity");
+    const repoB = h.freshRepo("work-resume-mismatch-repoB-perplexity");
+    const outDir = join(h.scratch, "out-resume-mismatch-dir-perplexity");
+    const editInA = join(repoA, "changed-in-a.txt");
+    const run = spawnSync(process.execPath, [
+      h.relayPath("perplexity"), "--brief", h.briefPath, "--cd", repoB, "--out-dir", outDir,
+      "--session", "pplx-session-1",
+    ], {
+      env: {
+        ...h.baseEnv,
+        SMOKE_MODE: "perplexity-success",
+        SMOKE_PPLX_TARGET: "here",
+        SMOKE_PPLX_WORKDIR: repoA,
+        SMOKE_WRITE_FILE: editInA,
+      },
+      encoding: "utf8",
+    });
+    const value = existsSync(join(outDir, "result.json")) ? h.result(outDir) : {};
+    h.check("perplexity resume wrong repo (local): rejects mismatch and reports actual repo A tree",
+      run.status === 1 &&
+      value.status === "failed" &&
+      value.exitCode === 1 &&
+      value.placementVerified === false &&
+      value.workdir === repoA &&
+      value.requestedWorkdir === repoB &&
+      Array.isArray(value.touchedFiles) &&
+      value.touchedFiles.includes("?? changed-in-a.txt") &&
+      value.error?.includes(repoA) &&
+      value.error?.includes(repoB));
+  }
+  {
+    const repoA = h.freshRepo("work-resume-mismatch-nulltarget-repoA-perplexity");
+    const repoB = h.freshRepo("work-resume-mismatch-nulltarget-repoB-perplexity");
+    const outDir = join(h.scratch, "out-resume-mismatch-nulltarget-perplexity");
+    const run = spawnSync(process.execPath, [
+      h.relayPath("perplexity"), "--brief", h.briefPath, "--cd", repoB, "--out-dir", outDir,
+      "--session", "pplx-session-1",
+    ], {
+      env: {
+        ...h.baseEnv,
+        SMOKE_MODE: "perplexity-success",
+        SMOKE_PPLX_TARGET: "null",
+        SMOKE_PPLX_WORKDIR: repoA,
+      },
+      encoding: "utf8",
+    });
+    const value = existsSync(join(outDir, "result.json")) ? h.result(outDir) : {};
+    h.check("perplexity resume wrong repo (unconfirmed device): rejects mismatch with null touchedFiles",
+      run.status === 1 &&
+      value.status === "failed" &&
+      value.placementVerified === false &&
+      value.workdir === repoA &&
+      value.requestedWorkdir === repoB &&
+      value.touchedFiles === null);
+  }
+  {
+    const { run, workDir, value } = dispatch(h, "resume-cloud", ["--session", "pplx-session-1"], {
+      SMOKE_PPLX_TARGET: "cloud",
+      SMOKE_PPLX_WORKDIR: "__OMIT__",
+    });
+    h.check("perplexity resume cloud: rejects non-local target and reports cloud location",
+      run.status === 1 &&
+      value.status === "failed" &&
+      value.placementVerified === false &&
+      value.workdir === null &&
+      value.requestedWorkdir === workDir &&
+      value.sessionTarget === "cloud" &&
+      value.touchedFiles === null &&
+      /target "cloud"/.test(value.error ?? ""));
+  }
+  {
+    const { run, workDir, value } = dispatch(h, "resume-machine", ["--session", "pplx-session-1"], {
+      SMOKE_PPLX_TARGET: "machine",
+      SMOKE_PPLX_TARGET_NAME: "build-server",
+      SMOKE_PPLX_WORKDIR: "/srv/app",
+    });
+    h.check("perplexity resume remote device: rejects machine target and reports device and remote folder",
+      run.status === 1 &&
+      value.status === "failed" &&
+      value.placementVerified === false &&
+      value.workdir === "/srv/app" &&
+      value.requestedWorkdir === workDir &&
+      value.sessionTarget === "machine" &&
+      value.sessionTargetName === "build-server" &&
+      value.touchedFiles === null &&
+      /build-server/.test(value.error ?? "") &&
+      /\/srv\/app/.test(value.error ?? ""));
+  }
+  {
+    const repoA = h.freshRepo("work-resume-diff-repoA-perplexity");
+    const repoB = h.freshRepo("work-resume-diff-repoB-perplexity");
+    const outDir = join(h.scratch, "out-resume-outside-diff-perplexity");
+    const diffInA = join(repoA, "edited-in-a.cjs");
+    const run = spawnSync(process.execPath, [
+      h.relayPath("perplexity"), "--brief", h.briefPath, "--cd", repoB, "--out-dir", outDir,
+      "--session", "pplx-session-1",
+    ], {
+      env: {
+        ...h.baseEnv,
+        SMOKE_MODE: "perplexity-success",
+        SMOKE_PPLX_DIFF_PATH: diffInA,
+      },
+      encoding: "utf8",
+    });
+    const value = existsSync(join(outDir, "result.json")) ? h.result(outDir) : {};
+    h.check("perplexity resume omitted placement + outside diff: rejects mismatch and reports outside path",
+      run.status === 1 &&
+      value.status === "failed" &&
+      value.placementVerified === false &&
+      value.workdir === null &&
+      value.requestedWorkdir === repoB &&
+      value.touchedFiles === null &&
+      Array.isArray(value.outsideDiffPaths) &&
+      value.outsideDiffPaths.includes(diffInA) &&
+      value.error?.includes(diffInA));
+  }
+  {
+    const { run, workDir, value } = dispatch(h, "fresh-cloud", [], {
+      SMOKE_PPLX_TARGET: "cloud",
+      SMOKE_PPLX_WORKDIR: "__OMIT__",
+    });
+    h.check("perplexity fresh non-local target: rejects cloud placement",
+      run.status === 1 &&
+      value.status === "failed" &&
+      value.placementVerified === false &&
+      value.workdir === null &&
+      value.requestedWorkdir === workDir &&
+      value.touchedFiles === null);
+  }
+  {
+    const { run, workDir, value } = dispatch(h, "fresh-missing-dir", [], {
+      SMOKE_PPLX_WORKDIR: "__OMIT__",
+    });
+    h.check("perplexity fresh missing working_directory: fails closed instead of assuming --cd",
+      run.status === 1 &&
+      value.status === "failed" &&
+      value.placementVerified === false &&
+      value.workdir === null &&
+      value.requestedWorkdir === workDir &&
+      value.touchedFiles === null &&
+      /did not confirm local placement/.test(value.error ?? ""));
   }
 
   // Multibyte UTF-8 split across chunks decodes intact via StringDecoder.

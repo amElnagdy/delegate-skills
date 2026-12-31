@@ -49,8 +49,9 @@ against the brief:
   declined under `--on-interaction deny`, and verify nothing was left half-implemented.
 - **Scope creep** — unasked refactors, renames, formatting churn, or "while I was here" edits.
 - **Scope shortfall** — edge cases or cleanup requested in the brief that were skipped.
-- **Edits on a diagnosis brief** — if the brief asked for findings only, an empty `touchedFiles` is
-  the only proof no files changed.
+- **Edits on a diagnosis brief** — an empty `touchedFiles` does not prove no files changed: it
+  misses ignored files, writes outside the repository, and committed edits. Compare `HEAD` with
+  your recorded pre-dispatch baseline and inspect the paths in scope before accepting the run.
 - **A commit it made itself** — compare `HEAD` with your pre-dispatch baseline. If `HEAD` moved,
   inspect status, diffs, and `git log`; once confirmed the range belongs to the run, use
   `git reset --soft <recorded-head>` to review it as a diff.
@@ -94,8 +95,13 @@ echo "The fix handles empty inputs, but the test mocks the store instead of usin
 
 Use `sessionId` (or `sessionUrl`) from the prior `result.json`, or `--resume-last` to target the
 most recent session for `--cd`. Do not pass `--model` or `--effort` with `--session` /
-`--resume-last`: the session keeps its original model, device, and folder. Run one turn at a time
-and apply the same review and gate checks to every rework pass.
+`--resume-last`: the session keeps its original model, device, and folder. Always pass the
+session's actual repository as `--cd`; if `session.started` reports a different device or folder (or
+an unverified resumed run emits diff paths outside `--cd`), the relay fails closed and reports the
+actual location. Because `perplexity computer exec --resume` currently omits device and folder from
+`session.started`, expect `placementVerified: false`, `workdir: null`, and `touchedFiles: null` on
+resumed runs unless reported — inspect `git status` and `git diff` directly in the session's target
+repository. Run one turn at a time and apply the same review and gate checks to every rework pass.
 
 ## Surface, don't absorb
 

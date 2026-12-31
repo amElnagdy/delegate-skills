@@ -91,18 +91,29 @@ inherited unchanged so `perplexity login` works as it does at the terminal.
 - `finalMessage` — joined `answer_markdown` items from `item.completed` events; also written to
   `final.txt` when non-empty
 - `touchedFiles` — `git status --porcelain` lines (unquoted, renames/copies formatted as
-  `XY origin -> path`), `[]` when clean, `null` when git cannot report
+  `XY origin -> path`), `[]` when clean, `null` when git cannot report, when the session ran on
+  Cloud or another connected device, or when a resumed session did not confirm `--cd`
+- `workdir` — confirmed local working directory on matching runs, the session's reported actual
+  folder when `session.started` disagrees with `--cd`, or `null` when Cloud or omitted on `--resume`
+- `requestedWorkdir` — the `--cd` directory requested by the caller
+- `placementVerified` — `true` when `session.started` confirmed `target: "here"` and a matching
+  `working_directory`, `false` when placement mismatched or was omitted, `null` if Perplexity was
+  not dispatched
+- `sessionTarget` / `sessionTargetName` / `sessionDeviceId` — device placement fields parsed from
+  `session.started` (`"here"`, `"cloud"`, `"machine"`, or `null`)
+- `outsideDiffPaths` — present when `diff` items reported absolute paths outside `--cd`
 - `autonomy` — plain-English summary of the launch posture (`--device here --on-interaction deny`)
 - `briefPath` / `eventsPath` / `finalPath` / `stderrPath` — exact brief sent, raw stdout byte for
   byte, final report file (`null` when empty), and raw stderr
-- `workdir`, `tool`, `model`, `effort`, `session`, `resumed`, `lane`, `laneSource`, `startedAt`,
-  `finishedAt`
+- `tool`, `model`, `effort`, `session`, `resumed`, `lane`, `laneSource`, `startedAt`, `finishedAt`
 - `stderrTail` — last ~20 stderr lines; present on non-completed runs, absent on `completed`
-- `error` — present on launch/preflight failures, timeouts, aborts, CLI errors, or missing
-  `turn.completed`
+- `error` — present on launch/preflight failures, timeouts, aborts, CLI errors, placement
+  mismatches, or missing `turn.completed`
 
 `status: "completed"` requires exit `0`, a parsed `turn.completed` event with `status: "completed"`,
-and no `error` event.
+no `error` event, and no placement mismatch (`session.started` device/folder disagreement, fresh
+run without confirmed `"here"` + `working_directory`, or unverified resume with `diff` paths
+outside `--cd`).
 
 ## Waiting for completion
 
@@ -145,4 +156,7 @@ arguments validate, every outcome (including `127` missing binary) writes `resul
 - Approvals are declined (`--on-interaction deny`), so commands requiring approval can be skipped
   and must be run by the orchestrator during review.
 - `--resume` cannot change model, effort, device, or folder; start a fresh session to change any of
-  them.
+  them. In current Perplexity CLI releases, `session.started` sets `target: null` and omits
+  `working_directory` on `--resume`. The relay rejects any reported device/folder mismatch or
+  out-of-tree `diff` path, and leaves `workdir` and `touchedFiles` `null` (`placementVerified: false`)
+  whenever placement is omitted rather than claiming `--cd` is clean.

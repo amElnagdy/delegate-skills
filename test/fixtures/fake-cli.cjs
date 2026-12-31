@@ -852,17 +852,53 @@ if (["omp-success", "omp-error"].includes(process.env.SMOKE_MODE)) {
       emit({ schema_version: 1, seq: 1, type: "error", error: "out of computer credits", code: "out_of_credits" });
       process.exit(9);
     }
-    emit({
+    const resumed = args.includes("--resume");
+    const target = process.env.SMOKE_PPLX_TARGET === "null"
+      ? null
+      : process.env.SMOKE_PPLX_TARGET !== undefined
+        ? process.env.SMOKE_PPLX_TARGET
+        : (resumed ? null : "here");
+    const targetName = process.env.SMOKE_PPLX_TARGET_NAME || null;
+    const deviceId = process.env.SMOKE_PPLX_DEVICE_ID === "null"
+      ? null
+      : process.env.SMOKE_PPLX_DEVICE_ID !== undefined
+        ? process.env.SMOKE_PPLX_DEVICE_ID
+        : (resumed ? null : "device-fake-1");
+    const startedEvent = {
       schema_version: 1,
       seq: 1,
       type: "session.started",
       thread_id: "pplx-session-1",
       web_url: "https://www.perplexity.ai/computer/tasks/pplx-session-1",
-      resumed: args.includes("--resume"),
-      target: "here",
-      working_directory: process.cwd(),
-    });
+      resumed,
+      target,
+      target_name: targetName,
+      device_id: deviceId,
+      incognito: false,
+    };
+    if (process.env.SMOKE_PPLX_WORKDIR === "__OMIT__") {
+      // explicitly omitted
+    } else if (process.env.SMOKE_PPLX_WORKDIR !== undefined) {
+      startedEvent.working_directory = process.env.SMOKE_PPLX_WORKDIR;
+    } else if (!resumed) {
+      startedEvent.working_directory = process.cwd();
+    }
+    emit(startedEvent);
     emit({ schema_version: 1, seq: 2, type: "turn.started", turn_key: "turn-1" });
+    if (process.env.SMOKE_PPLX_DIFF_PATH) {
+      emit({
+        schema_version: 1,
+        seq: 3,
+        type: "item.completed",
+        turn_key: "turn-1",
+        item: {
+          id: "turn-1/diff:fake#0",
+          kind: "diff",
+          path: process.env.SMOKE_PPLX_DIFF_PATH,
+          lines: [{ kind: "add", text: "edited", new_line: 1 }],
+        },
+      });
+    }
     if (mode === "perplexity-exit-5") {
       emit({ schema_version: 1, seq: 3, type: "turn.awaiting_reply", turn_key: "turn-1", status: "awaiting_reply" });
       emit({ schema_version: 1, seq: 4, type: "error", error: "session asked a question", code: "interaction_required" });
