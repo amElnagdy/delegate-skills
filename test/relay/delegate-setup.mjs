@@ -290,6 +290,72 @@ if (observation === "models") {
     }
   }
 
+  const perplexityProbeDir = join(h.scratch, "discover-perplexity");
+  mkdirSync(perplexityProbeDir);
+  const perplexityProbeSource = `
+const [a, b] = process.argv.slice(2);
+if (a === "--version") {
+  console.log("perplexity 2026.12.30-smoke");
+  process.exit(0);
+}
+if (a === "account" && b === "status") {
+  process.stdout.write(process.env.PPLX_AUTH_OUTPUT || "");
+  process.exit(Number(process.env.PPLX_AUTH_EXIT || "0"));
+}
+if (a === "computer" && b === "models") {
+  process.stdout.write(process.env.PPLX_MODELS_OUTPUT || "");
+  process.exit(Number(process.env.PPLX_MODELS_EXIT || "0"));
+}
+process.exit(2);
+`;
+  if (h.WIN) {
+    writeFileSync(join(perplexityProbeDir, "fake-perplexity.cjs"), perplexityProbeSource);
+    writeFileSync(
+      join(perplexityProbeDir, "perplexity.cmd"),
+      `@"${process.execPath}" "%~dp0fake-perplexity.cjs" %*\r\n`,
+    );
+  } else {
+    const perplexityProbePath = join(perplexityProbeDir, "perplexity");
+    writeFileSync(perplexityProbePath, `#!${process.execPath}\n${perplexityProbeSource}`);
+    chmodSync(perplexityProbePath, 0o755);
+  }
+  const sampleModelsJson = JSON.stringify({
+    modes: [{ mode: "light" }, { mode: "standard" }],
+    models: [
+      { model: "pplx_model_a", speeds: [{ model: "pplx_model_a" }, { model: "pplx_model_a_fast" }] },
+      { model: "pplx_model_b", speeds: [] },
+    ],
+  });
+  for (const [label, authOut, authExit, modelsOut, modelsExit, expectedAuth, expectedModelStatus, expectedValues] of [
+    ["signed in with modes and models", '{"signed_in":true}', 0, sampleModelsJson, 0, true, "reported", ["light", "standard", "pplx_model_a", "pplx_model_a_fast", "pplx_model_b"]],
+    ["signed out with failed model fetch", '{"signed_in":false}', 3, '{"error":"sign in required"}', 3, false, "failed", []],
+    ["malformed probes", "not-json", 1, "not-json", 0, null, "failed", []],
+  ]) {
+    const pplxDiscover = spawnSync(process.execPath, [join(setupDir, "discover.mjs")], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: perplexityProbeDir,
+        HOME: perplexityProbeDir,
+        USERPROFILE: perplexityProbeDir,
+        COMMANDCODE_BIN: "",
+        PPLX_AUTH_OUTPUT: authOut,
+        PPLX_AUTH_EXIT: String(authExit),
+        PPLX_MODELS_OUTPUT: modelsOut,
+        PPLX_MODELS_EXIT: String(modelsExit),
+      },
+    });
+    const pplxReport = pplxDiscover.status === 0 ? JSON.parse(pplxDiscover.stdout) : null;
+    const pplx = pplxReport?.discovered.find(({ key }) => key === "perplexity");
+    h.check(
+      `Perplexity discovery (${label}): auth=${expectedAuth}, models=${expectedModelStatus}`,
+      pplx?.version === "perplexity 2026.12.30-smoke" &&
+        pplx?.authenticated === expectedAuth &&
+        pplx?.models?.status === expectedModelStatus &&
+        JSON.stringify(pplx?.models?.values) === JSON.stringify(expectedValues),
+    );
+  }
+
   // Keep fixtures inside the repo tree so sandboxed CI/dev runs can write; seed a
   // minimal .git without `git init` (hooks/config writes are often blocked).
   const fleetRoot = mkdtempSync(join(h.testDir, "..", ".tmp-fleet-smoke-"));
@@ -375,6 +441,24 @@ if (observation === "models") {
         accepted
           ? validated.status === 0
           : validated.status === 2 && /codeneter effort requires model/.test(validated.stderr));
+    }
+
+    for (const [name, lane, accepted] of [
+      ["model, effort, and timeout", { implementer: "perplexity", model: "standard", effort: "high", timeout: "20m" }, true],
+      ["effort only", { implementer: "perplexity", effort: "medium" }, true],
+      ["unsupported readOnly dial", { implementer: "perplexity", readOnly: true }, false],
+      ["unsupported sandbox dial", { implementer: "perplexity", sandbox: "read-only" }, false],
+      ["flag-like model token", { implementer: "perplexity", model: "--gpu" }, false],
+      ["unsafe effort token", { implementer: "perplexity", effort: "high;bad" }, false],
+    ]) {
+      const laneFile = join(cfgRepo, `perplexity-${name.replace(/[^a-z0-9]+/gi, "-")}.json`);
+      writeFileSync(laneFile, `${JSON.stringify({ version: "delegate-fleet.v1", lanes: { feature: lane } })}\n`);
+      const validated = spawnSync(process.execPath, [join(setupDir, "config.mjs"), "validate", laneFile], {
+        encoding: "utf8",
+        env: process.env,
+      });
+      h.check(`config validate ${accepted ? "accepts" : "refuses"} a perplexity ${name} lane`,
+        accepted ? validated.status === 0 : validated.status === 2);
     }
 
     const museProvider = {

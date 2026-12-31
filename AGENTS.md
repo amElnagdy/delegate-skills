@@ -2,7 +2,7 @@
 
 This repo is a [Skills CLI](https://github.com/vercel-labs/skills) package of **delegation skills** —
 skills that let an orchestrating agent drive a separate CLI coding agent as an implementer, then review
-and land the result. Twenty-two implementer skills ship today: `claude-delegate` (Claude Code),
+and land the result. Twenty-three implementer skills ship today: `claude-delegate` (Claude Code),
 `cline-delegate` (Cline CLI), `codex-delegate` (OpenAI Codex), `opencode-delegate` (OpenCode),
 `agy-delegate` (Google Antigravity), `grok-delegate` (Grok Build), `kimi-delegate` (Kimi Code),
 `muse-delegate` (Muse Code),
@@ -10,7 +10,7 @@ and land the result. Twenty-two implementer skills ship today: `claude-delegate`
 `pi-delegate` (Pi CLI), `omp-delegate` (Oh My Pi), `aider-delegate` (Aider), `copilot-delegate` (GitHub Copilot CLI),
 `warp-delegate` (Warp Agent CLI), `zcode-delegate` (Z.AI ZCode), `commandcode-delegate` (Command Code),
 `mcode-delegate` (MiniMax Code), `devin-delegate` (Devin CLI), `trae-delegate` (TRAE CLI),
-and `codeneter-delegate` (CodeNeter); siblings like
+`codeneter-delegate` (CodeNeter), and `perplexity-delegate` (Perplexity CLI); siblings like
 `gemini-delegate` can be added
 later without renaming the repo. One **utility** skill
 ships alongside them: `delegate-setup` (configure fleet lanes — setup only, never dispatches).
@@ -24,7 +24,7 @@ jargon. Use these terms; don't invent synonyms.
 | --- | --- | --- |
 | **delegate** / **delegation** | the activity, and this skill family | "relay" (as the activity), "hand-off", "offload" |
 | **orchestrator** | the driving agent (Claude Code, …) | "controller", "driver" |
-| **implementer** | the separate agent (Claude, Cline, Codex, OpenCode, Antigravity, Grok, Kimi, Muse, Qoder, Vibe, Cursor, Pi, Oh My Pi, Aider, Copilot, Warp, ZCode, Command Code, MiniMax Code, Devin CLI, TRAE, CodeNeter) | "worker", "sub-agent", "executor" |
+| **implementer** | the separate agent (Claude, Cline, Codex, OpenCode, Antigravity, Grok, Kimi, Muse, Qoder, Vibe, Cursor, Pi, Oh My Pi, Aider, Copilot, Warp, ZCode, Command Code, MiniMax Code, Devin CLI, TRAE, CodeNeter, Perplexity) | "worker", "sub-agent", "executor" |
 | **brief** | the self-contained task spec sent to the implementer | "task file", "the prompt", "the spec" |
 | **gates** | the project's test/lint/build commands | "checks", "CI" |
 | **dispatch** | sending the brief to the implementer | "fire off", "kick off" |
@@ -56,6 +56,7 @@ jargon. Use these terms; don't invent synonyms.
 | `run`, `--output-format stream-json`, `--auto`, `--mode` (`agent`/`plan`/`ask`), `--workspace`, `--resume <sessionId>`, `session`, `models`, `whoami`, `autoApprove`, `approvalPolicy` | CodeNeter's own terms — use verbatim when discussing `codeneter` | never say `codeneter run` has a sandbox or a read-only mode: edits run in every `--mode`, and `plan`/`ask` only guide the agent. Approvals off refuses commands and deletions; it is not read-only |
 | `mode` (`build`/`edit`/`plan`/`yolo`), `session` (`sess_…`), `goal` (`--target`), `--attach`, `app-server`, `plugins`, `skills` | ZCode's own terms — use verbatim when discussing `zcode` | don't call `mode` a sandbox or a permission mode; never present `build`/`edit` as usable headlessly |
 | `exec`, `--json`, `-o`/`--output-last-message`, `-C`/`--cd`, `-s`/`--sandbox` (`read-only`/`workspace-write`/`danger-full-access`), `--permission-mode` (`default`/`bypass_permissions`/`auto`), `--ephemeral`, `exec resume`, `login status` | TRAE CLI's own terms — use verbatim when discussing `traecli` (a fork of the OpenAI Codex CLI) | don't paraphrase them |
+| `computer exec`, `--json`, `--on-interaction` (`fail`/`deny`), `--device`, `-C`/`--cwd`, `--no-project`, `--no-save-assets`, `--timeout`, `--resume`, `session`, `account status`, `computer status`, `computer models`, `Perplexity Computer` | Perplexity CLI's own terms — use verbatim when discussing `perplexity` | never say `computer exec` has a per-dispatch sandbox or read-only mode (device sandboxing is configured on the device connection / `config.toml`, default `off`); `pplx` is a different tool |
 
 Banned on sight: coined umbrella terms in user-facing surfaces (README headings, `skills.sh.json`
 titles); any reference to the author's local machine or config; model/version pins (`GPT-5.x` →
@@ -65,7 +66,7 @@ version a run was made against is what makes the claim checkable; and claims tha
 CLI flag, field, and command in the docs must match the installed implementer CLI (`claude` /
 `cline` / `codex` / `opencode` / `agy` / `grok` / `kimi` / `muse` / `qodercli` / `vibe` / `cursor-agent` / `pi` /
 `aider` / `copilot` / `oz` / `omp` / `zcode` / `cmd` / `mcode` / `devin` / `traecli` /
-`codeneter`) and the skill's `relay.mjs`.
+`codeneter` / `perplexity`) and the skill's `relay.mjs`.
 
 ## Conventions
 
@@ -107,7 +108,8 @@ CLI flag, field, and command in the docs must match the installed implementer CL
   streams its brief on stdin, uses the child process cwd, and quotes its one path value (`--workspace`). The other launches quote spaceable
   args, and all value flags are token-validated.
   The `claude` and `cursor-agent` launches serialize a pre-joined
-  command string through the shell on win32 for the same shim reason; `agy`, `kimi`, `devin`, current
+  command string through the shell on win32 for the same shim reason; `agy`, `kimi`, `devin`,
+  `perplexity`, current
   `qodercli`, `vibe`, `aider`, `oz`, and `omp` installs use native binaries (pip puts a real `aider.exe` in
   Scripts, so that launch needs no `shell:true`). `muse` is a bash launcher that execs a native
   binary (upstream's launcher is Darwin/Linux only) and is still registered in the Windows contract

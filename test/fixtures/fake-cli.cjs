@@ -825,6 +825,127 @@ if (["omp-success", "omp-error"].includes(process.env.SMOKE_MODE)) {
     process.exit(0);
   });
   setInterval(() => {}, 1000);
+} else if (!process.env.SMOKE_MODE && ((args[0] === "account" && args[1] === "status") || (args[0] === "computer" && args[1] === "models"))) {
+  process.exit(1);
+} else if ([
+  "perplexity-success",
+  "perplexity-no-turn-completed",
+  "perplexity-turn-failed",
+  "perplexity-exit-9",
+  "perplexity-exit-5",
+  "perplexity-exit-124",
+  "perplexity-chunked",
+].includes(process.env.SMOKE_MODE)) {
+  let brief = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (chunk) => { brief += chunk; });
+  process.stdin.on("end", async () => {
+    const mode = process.env.SMOKE_MODE;
+    if (process.env.SMOKE_ARGS_FILE) {
+      fs.writeFileSync(process.env.SMOKE_ARGS_FILE, JSON.stringify({ args, brief, cwd: process.cwd() }));
+    }
+    if (process.env.SMOKE_WRITE_FILE) {
+      fs.writeFileSync(process.env.SMOKE_WRITE_FILE, "written by fake perplexity\n");
+    }
+    const emit = (value) => console.log(JSON.stringify(value));
+    if (mode === "perplexity-exit-9") {
+      emit({ schema_version: 1, seq: 1, type: "error", error: "out of computer credits", code: "out_of_credits" });
+      process.exit(9);
+    }
+    const resumed = args.includes("--resume");
+    const target = process.env.SMOKE_PPLX_TARGET === "null"
+      ? null
+      : process.env.SMOKE_PPLX_TARGET !== undefined
+        ? process.env.SMOKE_PPLX_TARGET
+        : (resumed ? null : "here");
+    const targetName = process.env.SMOKE_PPLX_TARGET_NAME || null;
+    const deviceId = process.env.SMOKE_PPLX_DEVICE_ID === "null"
+      ? null
+      : process.env.SMOKE_PPLX_DEVICE_ID !== undefined
+        ? process.env.SMOKE_PPLX_DEVICE_ID
+        : (resumed ? null : "device-fake-1");
+    const startedEvent = {
+      schema_version: 1,
+      seq: 1,
+      type: "session.started",
+      thread_id: "pplx-session-1",
+      web_url: "https://www.perplexity.ai/computer/tasks/pplx-session-1",
+      resumed,
+      target,
+      target_name: targetName,
+      device_id: deviceId,
+      incognito: false,
+    };
+    if (process.env.SMOKE_PPLX_WORKDIR === "__OMIT__") {
+      // explicitly omitted
+    } else if (process.env.SMOKE_PPLX_WORKDIR !== undefined) {
+      startedEvent.working_directory = process.env.SMOKE_PPLX_WORKDIR;
+    } else if (!resumed) {
+      startedEvent.working_directory = process.cwd();
+    }
+    emit(startedEvent);
+    emit({ schema_version: 1, seq: 2, type: "turn.started", turn_key: "turn-1" });
+    if (process.env.SMOKE_PPLX_DIFF_PATH) {
+      emit({
+        schema_version: 1,
+        seq: 3,
+        type: "item.completed",
+        turn_key: "turn-1",
+        item: {
+          id: "turn-1/diff:fake#0",
+          kind: "diff",
+          path: process.env.SMOKE_PPLX_DIFF_PATH,
+          lines: [{ kind: "add", text: "edited", new_line: 1 }],
+        },
+      });
+    }
+    if (mode === "perplexity-exit-5") {
+      emit({ schema_version: 1, seq: 3, type: "turn.awaiting_reply", turn_key: "turn-1", status: "awaiting_reply" });
+      emit({ schema_version: 1, seq: 4, type: "error", error: "session asked a question", code: "interaction_required" });
+      process.exit(5);
+    }
+    if (mode === "perplexity-exit-124") {
+      emit({ schema_version: 1, seq: 3, type: "error", error: "timed out", code: "timeout" });
+      process.exit(124);
+    }
+    if (mode === "perplexity-turn-failed") {
+      emit({
+        schema_version: 1,
+        seq: 3,
+        type: "turn.failed",
+        turn_key: "turn-1",
+        status: "failed",
+        error: { code: "execution_failed", message: "fake turn failure" },
+      });
+      process.exit(1);
+    }
+    const answerEvent = {
+      schema_version: 1,
+      seq: 3,
+      type: "item.completed",
+      turn_key: "turn-1",
+      item: {
+        id: "turn-1/answer",
+        kind: "answer_markdown",
+        markdown: mode === "perplexity-chunked" ? "café — done ✅" : "fake perplexity completed",
+      },
+    };
+    if (mode === "perplexity-chunked") {
+      const bytes = Buffer.from(`${JSON.stringify(answerEvent)}\n`, "utf8");
+      for (let i = 0; i < bytes.length; i += 1) {
+        process.stdout.write(bytes.subarray(i, i + 1));
+        await new Promise((resolve) => setTimeout(resolve, 1));
+      }
+      emit({ schema_version: 1, seq: 4, type: "turn.completed", turn_key: "turn-1", status: "completed", privacy_state: "NONE" });
+      process.exit(0);
+    }
+    emit(answerEvent);
+    if (mode === "perplexity-no-turn-completed") {
+      process.exit(0);
+    }
+    emit({ schema_version: 1, seq: 4, type: "turn.completed", turn_key: "turn-1", status: "completed", privacy_state: "NONE" });
+    process.exit(0);
+  });
 } else {
   process.stdin.resume();
   const grandProgram = process.env.SMOKE_GRAND_IGNORES_SIGTERM
